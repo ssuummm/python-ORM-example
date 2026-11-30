@@ -7,11 +7,13 @@
 1. error_table.txt 에서 다시 조회할 테이블 목록을 읽는다.
 2. 테이블마다 DESCRIBE 로 컬럼 목록을 조회해서,
    컬럼명에 'prod_id'가 들어간 컬럼을 찾는다.
-3. 테이블마다 {테이블}$partitions 에서 파티션 범위(min~max)를 구해
-   WHERE 절에 붙인다. 예) `mt` BETWEEN '202108' AND '202611'
+3. 테이블마다 {테이블}$partitions 에서 파티션 값을 읽어 1년 단위 구간으로 나눈다.
+   예) `mt` BETWEEN '202108' AND '202112', `mt` BETWEEN '202201' AND '202212', ...
 4. 여러 테이블을 동시에(병렬로) StarRocks에 조회해서 아래 값을 구한다.
+   (테이블 안에서는 1년 구간씩 차례로 조회한 뒤 합산)
    - 총 Row 수
-   - DRAM / HBM 국가핵심기술 Row Count, 제품 수
+   - DRAM / HBM 국가핵심기술 Row Count
+   ※ 제품 수(distinct)는 메모리 초과 문제로 조회하지 않고 "메모리 초과"로 기재
 5. 결과를 엑셀 파일로 저장한다.
 
 [실행 방법]
@@ -146,13 +148,19 @@ def find_prod_id_columns(query_table_name):
 
 
 # ============================================================
-# Step 3. 파티션 조건 만들기 ($partitions 메타데이터 테이블 활용)
+# Step 3. 1년 단위 파티션 조건 만들기 ($partitions 메타데이터 테이블 활용)
 # ============================================================
-def get_partition_condition(query_table_name):
+def get_yearly_partition_conditions(query_table_name):
     """
     {테이블}$partitions 의 partition_value(예: {"mt":"202108"})를 모두 읽어서
-    모든 파티션을 포함하는 조건을 만든다.
-    예) `mt` BETWEEN '202108' AND '202611'
+    파티션 값을 연도(앞 4자리)별로 묶고, 연도마다 조건을 1개씩 만든다.
+    연도 안에서는 실제 있는 파티션의 최솟값~최댓값을 쓰므로 구간끼리 겹치지 않는다.
+
+    예) 파티션이 202108 ~ 202611 이면
+        `mt` BETWEEN '202108' AND '202112'
+        `mt` BETWEEN '202201' AND '202212'
+        ...
+        `mt` BETWEEN '202601' AND '202611'
     """
     partition_df = get_lakehouse().execute_pd(
         query=f"SELECT partition_value FROM {query_table_name}$partitions",
@@ -176,16 +184,28 @@ def get_partition_condition(query_table_name):
     if len(values_by_column) == 0:
         raise ValueError("$partitions 에서 파티션 값을 찾지 못함")
 
-    # 파티션 컬럼이 여러 개면 첫 번째 컬럼에만 범위 조건을 건다
+    # 파티션 컬럼이 여러 개면 첫 번째 컬럼 기준으로 나눈다
     partition_column = list(values_by_column.keys())[0]
-    min_value = min(values_by_column[partition_column])
-    max_value = max(values_by_column[partition_column])
 
-    return f"`{partition_column}` BETWEEN '{min_value}' AND '{max_value}'"
+    # 연도(앞 4자리)별로 파티션 값 묶기
+    values_by_year = {}
+    for value in values_by_column[partition_column]:
+        year = value[:4]
+        values_by_year.setdefault(year, []).append(value)
+
+    yearly_conditions = []
+    for year in sorted(values_by_year.keys()):
+        min_value = min(values_by_year[year])
+        max_value = max(values_by_year[year])
+        yearly_conditions.append(
+            f"`{partition_column}` BETWEEN '{min_value}' AND '{max_value}'"
+        )
+
+    return yearly_conditions
 
 
 # ============================================================
-# Step 4. 국가핵심기술 Row Count / 제품 수 / 총 Row 수 쿼리 만들기
+# Step 4. 국가핵심기술 Row Count / 총 Row 수 쿼리 만들기
 # ============================================================
 def build_total_row_query(table_name, partition_condition):
     return f"SELECT COUNT(*) FROM {table_name} WHERE {partition_condition}"
@@ -211,35 +231,24 @@ def build_row_count_query(table_name, prod_id_columns, prod_subquery, partition_
     return query
 
 
-def build_prod_count_query(table_name, prod_id_columns, prod_subquery, partition_condition):
+def count_by_year(yearly_conditions, make_query):
     """
-    테이블에 들어있는 국가핵심기술 제품 ID의 distinct 개수.
-    컬럼이 여러 개면, 어느 컬럼에든 한 번이라도 나온 제품을 1개로 센다. (중복 제거)
-
-    큰 테이블을 펼치지 않도록, 작은 제품 목록 쪽을 기준으로
-    "이 제품이 테이블에 있는가?"를 확인하는 방식으로 센다.
-    파티션 조건은 큰 테이블을 읽는 안쪽 서브쿼리에 붙인다.
+    연도별 조건마다 쿼리를 실행하고 결과를 모두 더한다.
+    make_query: 파티션 조건 1개를 받아서 쿼리문을 돌려주는 함수
     """
-    conditions = []
-    for column_name in prod_id_columns:
-        conditions.append(
-            f"secu_prod.prod_id IN "
-            f"(SELECT `{column_name}` FROM {table_name} WHERE {partition_condition})"
-        )
-
-    where_condition = "\n       OR ".join(conditions)
-
-    query = f"""
-    SELECT COUNT(DISTINCT secu_prod.prod_id)
-    FROM ({prod_subquery}) AS secu_prod
-    WHERE {where_condition}
-    """
-    return query
+    total_count = 0
+    for partition_condition in yearly_conditions:
+        total_count += run_count_query(make_query(partition_condition))
+    return total_count
 
 
 # ============================================================
 # 테이블 1개 조사하기 (이 함수가 병렬로 여러 번 동시에 실행됨)
 # ============================================================
+# 제품 수(distinct)는 메모리 초과로 구하지 않고 이 문구로 채운다
+PROD_COUNT_SKIPPED = "메모리 초과"
+
+
 def calculate_ratio(part_count, total_count):
     if total_count == 0:
         return 0.0
@@ -257,10 +266,10 @@ def investigate_table(table_name):
         "적용 파티션 조건": None,
         "국가핵심기술(DRAM) 보유 여부": "N",
         "국가핵심기술(DRAM) Row Count": 0,
-        "국가핵심기술(DRAM) 제품 수": 0,
+        "국가핵심기술(DRAM) 제품 수": PROD_COUNT_SKIPPED,
         "국가핵심기술(HBM) 보유 여부": "N",
         "국가핵심기술(HBM) Row Count": 0,
-        "국가핵심기술(HBM) 제품 수": 0,
+        "국가핵심기술(HBM) 제품 수": PROD_COUNT_SKIPPED,
         "총 Row 수": None,
         "DRAM Row 비율": 0.0,
         "HBM Row 비율": 0.0,
@@ -272,13 +281,17 @@ def investigate_table(table_name):
         prod_id_columns = find_prod_id_columns(query_table_name)
         table_result["제품 ID 컬럼명"] = ", ".join(prod_id_columns)
 
-        # Step 3. 모든 파티션을 포함하는 조건 만들기
-        partition_condition = get_partition_condition(query_table_name)
-        table_result["적용 파티션 조건"] = partition_condition
+        # Step 3. 1년 단위 파티션 조건 만들기
+        yearly_conditions = get_yearly_partition_conditions(query_table_name)
+        table_result["적용 파티션 조건"] = (
+            f"1년 단위 {len(yearly_conditions)}개 구간: "
+            + " / ".join(yearly_conditions)
+        )
 
-        # 총 Row 수
-        total_row_count = run_count_query(
-            build_total_row_query(query_table_name, partition_condition)
+        # 총 Row 수 (연도별 합산)
+        total_row_count = count_by_year(
+            yearly_conditions,
+            lambda condition: build_total_row_query(query_table_name, condition),
         )
         table_result["총 Row 수"] = total_row_count
 
@@ -289,45 +302,30 @@ def investigate_table(table_name):
         if total_row_count == 0:
             return table_result, error_message
 
-        # DRAM Row Count
-        dram_row_count = run_count_query(
-            build_row_count_query(
-                query_table_name, prod_id_columns, DRAM_PROD_SUBQUERY, partition_condition
-            )
+        # DRAM Row Count (연도별 합산)
+        dram_row_count = count_by_year(
+            yearly_conditions,
+            lambda condition: build_row_count_query(
+                query_table_name, prod_id_columns, DRAM_PROD_SUBQUERY, condition
+            ),
         )
 
-        # DRAM Row가 0이면, HBM(DRAM의 일부)도 0이므로 나머지 조회 생략
-        if dram_row_count == 0:
-            return table_result, error_message
-
-        # DRAM 제품 수
-        dram_prod_count = run_count_query(
-            build_prod_count_query(
-                query_table_name, prod_id_columns, DRAM_PROD_SUBQUERY, partition_condition
-            )
-        )
-
-        # HBM Row Count / 제품 수
-        hbm_row_count = run_count_query(
-            build_row_count_query(
-                query_table_name, prod_id_columns, HBM_PROD_SUBQUERY, partition_condition
-            )
-        )
-        hbm_prod_count = 0
-        if hbm_row_count > 0:
-            hbm_prod_count = run_count_query(
-                build_prod_count_query(
-                    query_table_name, prod_id_columns, HBM_PROD_SUBQUERY, partition_condition
-                )
+        # HBM Row Count (연도별 합산)
+        # DRAM Row가 0이면, HBM(DRAM의 일부)도 0이므로 조회 생략
+        hbm_row_count = 0
+        if dram_row_count > 0:
+            hbm_row_count = count_by_year(
+                yearly_conditions,
+                lambda condition: build_row_count_query(
+                    query_table_name, prod_id_columns, HBM_PROD_SUBQUERY, condition
+                ),
             )
 
         # 보유 여부(Y/N) / 비율
         table_result["국가핵심기술(DRAM) Row Count"] = dram_row_count
-        table_result["국가핵심기술(DRAM) 제품 수"] = dram_prod_count
         table_result["국가핵심기술(DRAM) 보유 여부"] = "Y" if dram_row_count >= 1 else "N"
 
         table_result["국가핵심기술(HBM) Row Count"] = hbm_row_count
-        table_result["국가핵심기술(HBM) 제품 수"] = hbm_prod_count
         table_result["국가핵심기술(HBM) 보유 여부"] = "Y" if hbm_row_count >= 1 else "N"
 
         table_result["DRAM Row 비율"] = calculate_ratio(dram_row_count, total_row_count)
