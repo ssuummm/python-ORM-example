@@ -1,13 +1,12 @@
 """
 국가핵심기술(DRAM / HBM) 제품 적재 현황 조사 스크립트 - 파티션 조건 필요 테이블 전용
 
-전체 테이블(mes_table.txt)은 이미 조회를 마쳤고,
-"파티션 조건이 WHERE 절에 꼭 있어야 해서" 에러가 난 테이블(error_table.txt)만 다시 조회한다.
+"파티션 조건이 WHERE 절에 꼭 있어야 해서" 에러가 난 테이블(error_table.txt)만 조회한다.
 
 [동작 순서]
 1. error_table.txt 에서 다시 조회할 테이블 목록을 읽는다.
-2. mes_table.txt 에서 그 테이블들의 컬럼 정보만 가져와서,
-   컬럼명에 'prod_id'가 들어간 컬럼을 찾는다. (mes_table.txt 의 다른 테이블은 조회하지 않음)
+2. 테이블마다 DESCRIBE 로 컬럼 목록을 조회해서,
+   컬럼명에 'prod_id'가 들어간 컬럼을 찾는다.
 3. 테이블마다 {테이블}$partitions 에서 파티션 범위(min~max)를 구해
    WHERE 절에 붙인다. 예) `mt` BETWEEN '202108' AND '202611'
 4. 여러 테이블을 동시에(병렬로) StarRocks에 조회해서 아래 값을 구한다.
@@ -40,9 +39,6 @@ dotenv.load_dotenv()
 # ============================================================
 # 다시 조회할 테이블 목록 (한 줄에 테이블명 1개)
 PARTITION_TABLE_FILE = "error_table.txt"
-
-# 테이블별 컬럼 정보 (table_name, column_name). 제품 ID 컬럼을 찾는 데만 사용
-COLUMN_INFO_FILE = "mes_table.txt"
 
 OUTPUT_FILE = "국가핵심기술_적재현황_파티션테이블.xlsx"
 CATALOG = "lake_catalog"
@@ -94,11 +90,6 @@ def run_count_query(query):
 # ============================================================
 # 테이블명 다루기
 # ============================================================
-def normalize_table_name(table_name):
-    """비교용 테이블명: 스키마(mes. 등)를 떼고 소문자로 바꾼다."""
-    return table_name.split(".")[-1].strip().lower()
-
-
 def get_query_table_name(table_name):
     """쿼리에 쓸 테이블명. mes 테이블은 앞에 'mes.' 스키마를 붙인다."""
     if "." in table_name:
@@ -130,42 +121,28 @@ def load_partition_table_names(partition_table_file):
 
 
 # ============================================================
-# Step 2. 제품 ID 컬럼 찾기 (mes_table.txt 에서 해당 테이블 컬럼만 사용)
+# Step 2. 제품 ID 컬럼 찾기 (DESCRIBE 로 컬럼 목록 조회)
 # ============================================================
-def find_prod_id_columns(column_info_file, table_names):
+def find_prod_id_columns(query_table_name):
     """
-    {테이블명: [제품 ID 컬럼1, 제품 ID 컬럼2, ...]} 형태의 딕셔너리를 만든다.
-    table_names 에 있는 테이블만 담는다.
-    mes_table.txt 에 컬럼 정보가 없는 테이블은 None 으로 둔다.
+    DESCRIBE 결과에서 컬럼명에 'prod_id'가 들어간 컬럼을 모두 찾는다.
+    (DESCRIBE 는 데이터를 읽지 않는 메타정보 조회라 파티션 조건이 필요 없음)
     """
-    column_df = pd.read_csv(column_info_file, sep="\t", dtype=str)
-    column_df["table_name"] = column_df["table_name"].str.strip()
-    column_df["column_name"] = column_df["column_name"].str.strip()
-
-    # 스키마 유무, 대소문자 차이와 상관없이 찾을 수 있도록 비교용 이름 컬럼을 만든다
-    column_df["normalized_table_name"] = column_df["table_name"].apply(
-        lambda name: normalize_table_name(name) if isinstance(name, str) else ""
+    describe_df = get_lakehouse().execute_pd(
+        query=f"DESCRIBE {query_table_name}",
+        catalog=CATALOG,
     )
 
-    table_to_prod_columns = {}
-    for table_name in table_names:
-        same_table_rows = column_df[
-            column_df["normalized_table_name"] == normalize_table_name(table_name)
-        ]
+    # DESCRIBE 결과의 첫 번째 컬럼(Field)이 컬럼명
+    column_names = describe_df.iloc[:, 0].dropna().astype(str)
 
-        if len(same_table_rows) == 0:
-            table_to_prod_columns[table_name] = None
-            continue
+    prod_id_columns = []
+    for column_name in column_names:
+        # '%prod_id%' 조건: 대소문자 구분 없이 'prod_id'가 포함된 컬럼
+        if "prod_id" in column_name.lower() and column_name not in prod_id_columns:
+            prod_id_columns.append(column_name)
 
-        prod_id_columns = []
-        for column_name in same_table_rows["column_name"].dropna():
-            # '%prod_id%' 조건: 대소문자 구분 없이 'prod_id'가 포함된 컬럼
-            if "prod_id" in column_name.lower() and column_name not in prod_id_columns:
-                prod_id_columns.append(column_name)
-
-        table_to_prod_columns[table_name] = prod_id_columns
-
-    return table_to_prod_columns
+    return prod_id_columns
 
 
 # ============================================================
@@ -269,14 +246,14 @@ def calculate_ratio(part_count, total_count):
     return round(part_count / total_count * 100, 4)
 
 
-def investigate_table(table_name, prod_id_columns):
+def investigate_table(table_name):
     # 쿼리에서 쓸 테이블명 (mes 테이블은 'mes.' 스키마를 붙임)
     query_table_name = get_query_table_name(table_name)
 
     # 기본값 (조회 실패하거나 제품 ID 컬럼이 없을 때 이 값으로 남음)
     table_result = {
         "테이블명": table_name,
-        "제품 ID 컬럼명": ", ".join(prod_id_columns or []),
+        "제품 ID 컬럼명": None,
         "적용 파티션 조건": None,
         "국가핵심기술(DRAM) 보유 여부": "N",
         "국가핵심기술(DRAM) Row Count": 0,
@@ -290,12 +267,11 @@ def investigate_table(table_name, prod_id_columns):
     }
     error_message = None
 
-    # mes_table.txt 에 컬럼 정보가 아예 없는 테이블
-    if prod_id_columns is None:
-        error_message = f"{COLUMN_INFO_FILE}에 컬럼 정보 없음 (조회 생략)"
-        return table_result, error_message
-
     try:
+        # Step 2. 제품 ID 컬럼 찾기
+        prod_id_columns = find_prod_id_columns(query_table_name)
+        table_result["제품 ID 컬럼명"] = ", ".join(prod_id_columns)
+
         # Step 3. 모든 파티션을 포함하는 조건 만들기
         partition_condition = get_partition_condition(query_table_name)
         table_result["적용 파티션 조건"] = partition_condition
@@ -374,7 +350,6 @@ def main():
         return
 
     table_names = load_partition_table_names(PARTITION_TABLE_FILE)
-    table_to_prod_columns = find_prod_id_columns(COLUMN_INFO_FILE, table_names)
 
     total_table_count = len(table_names)
     print(f"조사 대상 테이블: {total_table_count}개 (동시 조회 {MAX_WORKERS}개)")
@@ -387,8 +362,7 @@ def main():
         # 모든 테이블 조사를 작업으로 등록
         future_to_table = {}
         for table_name in table_names:
-            prod_id_columns = table_to_prod_columns[table_name]
-            future = executor.submit(investigate_table, table_name, prod_id_columns)
+            future = executor.submit(investigate_table, table_name)
             future_to_table[future] = table_name
 
         # 끝나는 순서대로 결과 받기
@@ -424,7 +398,7 @@ def main():
     print("=" * 60)
     print(f"완료: {OUTPUT_FILE} (소요 {elapsed_minutes:.1f}분)")
     print(f"DRAM 보유 테이블: {dram_table_count}개 / HBM 보유 테이블: {hbm_table_count}개")
-    print(f"확인 필요(컬럼 정보 없음, 제품 ID 컬럼 없음, 조회 실패): {len(error_df)}개")
+    print(f"확인 필요(제품 ID 컬럼 없음, 조회 실패): {len(error_df)}개")
 
 
 if __name__ == "__main__":
