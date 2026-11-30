@@ -1,13 +1,19 @@
 """
-국가핵심기술(DRAM / HBM) 제품 적재 현황 조사 스크립트
+국가핵심기술(DRAM / HBM) 제품 적재 현황 조사 스크립트 - 파티션 조건 필요 테이블 전용
+
+전체 테이블(mes_table.txt)은 이미 조회를 마쳤고,
+"파티션 조건이 WHERE 절에 꼭 있어야 해서" 에러가 난 테이블(error_table.txt)만 다시 조회한다.
 
 [동작 순서]
-1. input txt 파일(table_name, column_name)을 읽는다.
-2. 테이블별로 컬럼명에 'prod_id'가 들어간 컬럼을 찾는다. (DB 조회 없이 input만 사용)
-3. 여러 테이블을 동시에(병렬로) StarRocks에 조회해서 아래 값을 구한다.
+1. error_table.txt 에서 다시 조회할 테이블 목록을 읽는다.
+2. mes_table.txt 에서 그 테이블들의 컬럼 정보만 가져와서,
+   컬럼명에 'prod_id'가 들어간 컬럼을 찾는다. (mes_table.txt 의 다른 테이블은 조회하지 않음)
+3. 테이블마다 {테이블}$partitions 에서 파티션 범위(min~max)를 구해
+   WHERE 절에 붙인다. 예) `mt` BETWEEN '202108' AND '202611'
+4. 여러 테이블을 동시에(병렬로) StarRocks에 조회해서 아래 값을 구한다.
    - 총 Row 수
    - DRAM / HBM 국가핵심기술 Row Count, 제품 수
-4. 결과를 엑셀 파일로 저장한다.
+5. 결과를 엑셀 파일로 저장한다.
 
 [실행 방법]
     python check_secu_prod_tables.py
@@ -17,8 +23,8 @@
 """
 
 import json
-import threading
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -32,16 +38,14 @@ dotenv.load_dotenv()
 # ============================================================
 # 설정값 (필요하면 여기만 바꾸면 됩니다)
 # ============================================================
-INPUT_FILE = "mes_table.txt"
-OUTPUT_FILE = "국가핵심기술_적재현황.xlsx"
-CATALOG = "lake_catalog"
-
-# 파티션 조건(WHERE 절)이 꼭 있어야 조회되는 테이블 목록 파일 (한 줄에 테이블명 1개)
-# 여기 적힌 테이블은 $partitions에서 파티션 범위(min~max)를 구해서 WHERE 절에 자동으로 붙인다.
+# 다시 조회할 테이블 목록 (한 줄에 테이블명 1개)
 PARTITION_TABLE_FILE = "error_table.txt"
 
-# True로 바꾸면 PARTITION_TABLE_FILE에 있는 테이블만 다시 조회한다. (에러 난 테이블 재조회용)
-ONLY_RUN_PARTITION_TABLES = False
+# 테이블별 컬럼 정보 (table_name, column_name). 제품 ID 컬럼을 찾는 데만 사용
+COLUMN_INFO_FILE = "mes_table.txt"
+
+OUTPUT_FILE = "국가핵심기술_적재현황_파티션테이블.xlsx"
+CATALOG = "lake_catalog"
 
 # 동시에 조회할 테이블 개수. 너무 크게 잡으면 StarRocks에 부하가 갈 수 있으니 4~10 정도 권장
 MAX_WORKERS = 8
@@ -88,73 +92,84 @@ def run_count_query(query):
 
 
 # ============================================================
-# Step 1, 2. input 파일 읽기 + 제품 ID 컬럼 찾기
+# 테이블명 다루기
 # ============================================================
-def load_tables_and_prod_id_columns(input_file):
-    """
-    input 파일을 읽어서
-    {테이블명: [제품 ID 컬럼1, 제품 ID 컬럼2, ...]} 형태의 딕셔너리로 만든다.
-    테이블 순서는 input 파일에 나온 순서를 그대로 유지한다.
-    """
-    input_df = pd.read_csv(input_file, sep="\t", dtype=str)
-    input_df["table_name"] = input_df["table_name"].str.strip()
-    input_df["column_name"] = input_df["column_name"].str.strip()
-
-    table_to_prod_columns = {}
-
-    for _, row in input_df.iterrows():
-        table_name = row["table_name"]
-        column_name = row["column_name"]
-
-        if pd.isna(table_name) or table_name == "":
-            continue
-
-        # 제품 ID 컬럼이 없는 테이블도 결과에 나와야 하므로 먼저 빈 리스트로 등록
-        if table_name not in table_to_prod_columns:
-            table_to_prod_columns[table_name] = []
-
-        if pd.isna(column_name):
-            continue
-
-        # '%prod_id%' 조건: 대소문자 구분 없이 'prod_id'가 포함된 컬럼
-        is_prod_id_column = "prod_id" in column_name.lower()
-        already_added = column_name in table_to_prod_columns[table_name]
-
-        if is_prod_id_column and not already_added:
-            table_to_prod_columns[table_name].append(column_name)
-
-    return table_to_prod_columns
-
-
-def load_partition_table_names(partition_table_file):
-    """
-    파티션 조건이 필요한 테이블 목록 파일을 읽는다.
-    - 한 줄에 테이블명 1개 (탭으로 다른 값이 붙어 있으면 첫 번째 값만 사용)
-    - 빈 줄, 'table_name' 헤더 줄은 무시
-    - 'mes.' 스키마가 있든 없든 같은 테이블로 보기 위해 스키마를 떼고 소문자로 저장
-    """
-    if not os.path.exists(partition_table_file):
-        print(f"[안내] {partition_table_file} 파일이 없어서, 파티션 조건 없이 조회합니다.")
-        return set()
-
-    partition_table_names = set()
-    with open(partition_table_file, encoding="utf-8") as file:
-        for line in file:
-            table_name = line.strip().split("\t")[0].strip()
-            if table_name == "" or table_name.lower() == "table_name":
-                continue
-            partition_table_names.add(normalize_table_name(table_name))
-
-    return partition_table_names
-
-
 def normalize_table_name(table_name):
     """비교용 테이블명: 스키마(mes. 등)를 떼고 소문자로 바꾼다."""
     return table_name.split(".")[-1].strip().lower()
 
 
+def get_query_table_name(table_name):
+    """쿼리에 쓸 테이블명. mes 테이블은 앞에 'mes.' 스키마를 붙인다."""
+    if "." in table_name:
+        # 이미 '스키마.테이블' 형태면 그대로 사용
+        return table_name
+    if table_name.lower().startswith("mes_"):
+        return f"mes.{table_name}"
+    return table_name
+
+
 # ============================================================
-# 파티션 조건 만들기 ($partitions 메타데이터 테이블 활용)
+# Step 1. 다시 조회할 테이블 목록 읽기
+# ============================================================
+def load_partition_table_names(partition_table_file):
+    """
+    error_table.txt 를 읽어서 테이블명 리스트로 만든다. (파일에 적힌 순서 유지)
+    - 한 줄에 테이블명 1개 (탭으로 다른 값이 붙어 있으면 첫 번째 값만 사용)
+    - 빈 줄, 'table_name' 헤더 줄, 중복은 무시
+    """
+    table_names = []
+    with open(partition_table_file, encoding="utf-8") as file:
+        for line in file:
+            table_name = line.strip().split("\t")[0].strip()
+            if table_name == "" or table_name.lower() == "table_name":
+                continue
+            if table_name not in table_names:
+                table_names.append(table_name)
+    return table_names
+
+
+# ============================================================
+# Step 2. 제품 ID 컬럼 찾기 (mes_table.txt 에서 해당 테이블 컬럼만 사용)
+# ============================================================
+def find_prod_id_columns(column_info_file, table_names):
+    """
+    {테이블명: [제품 ID 컬럼1, 제품 ID 컬럼2, ...]} 형태의 딕셔너리를 만든다.
+    table_names 에 있는 테이블만 담는다.
+    mes_table.txt 에 컬럼 정보가 없는 테이블은 None 으로 둔다.
+    """
+    column_df = pd.read_csv(column_info_file, sep="\t", dtype=str)
+    column_df["table_name"] = column_df["table_name"].str.strip()
+    column_df["column_name"] = column_df["column_name"].str.strip()
+
+    # 스키마 유무, 대소문자 차이와 상관없이 찾을 수 있도록 비교용 이름 컬럼을 만든다
+    column_df["normalized_table_name"] = column_df["table_name"].apply(
+        lambda name: normalize_table_name(name) if isinstance(name, str) else ""
+    )
+
+    table_to_prod_columns = {}
+    for table_name in table_names:
+        same_table_rows = column_df[
+            column_df["normalized_table_name"] == normalize_table_name(table_name)
+        ]
+
+        if len(same_table_rows) == 0:
+            table_to_prod_columns[table_name] = None
+            continue
+
+        prod_id_columns = []
+        for column_name in same_table_rows["column_name"].dropna():
+            # '%prod_id%' 조건: 대소문자 구분 없이 'prod_id'가 포함된 컬럼
+            if "prod_id" in column_name.lower() and column_name not in prod_id_columns:
+                prod_id_columns.append(column_name)
+
+        table_to_prod_columns[table_name] = prod_id_columns
+
+    return table_to_prod_columns
+
+
+# ============================================================
+# Step 3. 파티션 조건 만들기 ($partitions 메타데이터 테이블 활용)
 # ============================================================
 def get_partition_condition(query_table_name):
     """
@@ -193,49 +208,46 @@ def get_partition_condition(query_table_name):
 
 
 # ============================================================
-# Step 3, 4, 5. 국가핵심기술 Row Count / 제품 수 쿼리 만들기
+# Step 4. 국가핵심기술 Row Count / 제품 수 / 총 Row 수 쿼리 만들기
 # ============================================================
-def build_row_count_query(table_name, prod_id_columns, prod_subquery, partition_condition=None):
+def build_total_row_query(table_name, partition_condition):
+    return f"SELECT COUNT(*) FROM {table_name} WHERE {partition_condition}"
+
+
+def build_row_count_query(table_name, prod_id_columns, prod_subquery, partition_condition):
     """
     제품 ID 컬럼 중 하나라도 국가핵심기술 제품 ID에 해당하면 1개 Row로 센다.
-    (컬럼이 여러 개면 OR 조건으로 연결)
-    partition_condition이 있으면 WHERE 절 맨 앞에 AND로 붙인다.
+    WHERE 파티션조건 AND (제품조건1 OR 제품조건2 ...)
     """
     conditions = []
     for column_name in prod_id_columns:
         conditions.append(f"`{column_name}` IN ({prod_subquery})")
 
-    where_condition = "\n       OR ".join(conditions)
-
-    # 파티션 조건이 있으면: 파티션조건 AND (제품조건1 OR 제품조건2 ...)
-    if partition_condition:
-        where_condition = f"{partition_condition}\n      AND ({where_condition})"
+    prod_condition = "\n       OR ".join(conditions)
 
     query = f"""
     SELECT COUNT(*)
     FROM {table_name}
-    WHERE {where_condition}
+    WHERE {partition_condition}
+      AND ({prod_condition})
     """
     return query
 
 
-def build_prod_count_query(table_name, prod_id_columns, prod_subquery, partition_condition=None):
+def build_prod_count_query(table_name, prod_id_columns, prod_subquery, partition_condition):
     """
     테이블에 들어있는 국가핵심기술 제품 ID의 distinct 개수.
     컬럼이 여러 개면, 어느 컬럼에든 한 번이라도 나온 제품을 1개로 센다. (중복 제거)
 
     큰 테이블을 펼치지 않도록, 작은 제품 목록 쪽을 기준으로
     "이 제품이 테이블에 있는가?"를 확인하는 방식으로 센다.
+    파티션 조건은 큰 테이블을 읽는 안쪽 서브쿼리에 붙인다.
     """
-    # 파티션 조건은 큰 테이블을 읽는 안쪽 서브쿼리에 붙인다
-    table_where = ""
-    if partition_condition:
-        table_where = f" WHERE {partition_condition}"
-
     conditions = []
     for column_name in prod_id_columns:
         conditions.append(
-            f"secu_prod.prod_id IN (SELECT `{column_name}` FROM {table_name}{table_where})"
+            f"secu_prod.prod_id IN "
+            f"(SELECT `{column_name}` FROM {table_name} WHERE {partition_condition})"
         )
 
     where_condition = "\n       OR ".join(conditions)
@@ -248,39 +260,24 @@ def build_prod_count_query(table_name, prod_id_columns, prod_subquery, partition
     return query
 
 
-def build_total_row_query(table_name, partition_condition=None):
-    if partition_condition:
-        return f"SELECT COUNT(*) FROM {table_name} WHERE {partition_condition}"
-    return f"SELECT COUNT(*) FROM {table_name}"
-
-
 # ============================================================
 # 테이블 1개 조사하기 (이 함수가 병렬로 여러 번 동시에 실행됨)
 # ============================================================
-def get_query_table_name(table_name):
-    """쿼리에 쓸 테이블명. mes 테이블은 앞에 'mes.' 스키마를 붙인다."""
-    if "." in table_name:
-        # 이미 '스키마.테이블' 형태면 그대로 사용
-        return table_name
-    if table_name.lower().startswith("mes_"):
-        return f"mes.{table_name}"
-    return table_name
-
-
 def calculate_ratio(part_count, total_count):
     if total_count == 0:
         return 0.0
     return round(part_count / total_count * 100, 4)
 
 
-def investigate_table(table_name, prod_id_columns, needs_partition_condition=False):
+def investigate_table(table_name, prod_id_columns):
     # 쿼리에서 쓸 테이블명 (mes 테이블은 'mes.' 스키마를 붙임)
     query_table_name = get_query_table_name(table_name)
 
     # 기본값 (조회 실패하거나 제품 ID 컬럼이 없을 때 이 값으로 남음)
     table_result = {
         "테이블명": table_name,
-        "제품 ID 컬럼명": ", ".join(prod_id_columns),
+        "제품 ID 컬럼명": ", ".join(prod_id_columns or []),
+        "적용 파티션 조건": None,
         "국가핵심기술(DRAM) 보유 여부": "N",
         "국가핵심기술(DRAM) Row Count": 0,
         "국가핵심기술(DRAM) 제품 수": 0,
@@ -293,13 +290,17 @@ def investigate_table(table_name, prod_id_columns, needs_partition_condition=Fal
     }
     error_message = None
 
-    try:
-        # 파티션 조건이 필요한 테이블이면, 모든 파티션을 포함하는 조건을 먼저 만든다
-        partition_condition = None
-        if needs_partition_condition:
-            partition_condition = get_partition_condition(query_table_name)
+    # mes_table.txt 에 컬럼 정보가 아예 없는 테이블
+    if prod_id_columns is None:
+        error_message = f"{COLUMN_INFO_FILE}에 컬럼 정보 없음 (조회 생략)"
+        return table_result, error_message
 
-        # Step 6. 총 Row 수
+    try:
+        # Step 3. 모든 파티션을 포함하는 조건 만들기
+        partition_condition = get_partition_condition(query_table_name)
+        table_result["적용 파티션 조건"] = partition_condition
+
+        # 총 Row 수
         total_row_count = run_count_query(
             build_total_row_query(query_table_name, partition_condition)
         )
@@ -312,31 +313,39 @@ def investigate_table(table_name, prod_id_columns, needs_partition_condition=Fal
         if total_row_count == 0:
             return table_result, error_message
 
-        # Step 3. DRAM Row Count
+        # DRAM Row Count
         dram_row_count = run_count_query(
-            build_row_count_query(query_table_name, prod_id_columns, DRAM_PROD_SUBQUERY, partition_condition)
+            build_row_count_query(
+                query_table_name, prod_id_columns, DRAM_PROD_SUBQUERY, partition_condition
+            )
         )
 
         # DRAM Row가 0이면, HBM(DRAM의 일부)도 0이므로 나머지 조회 생략
         if dram_row_count == 0:
             return table_result, error_message
 
-        # Step 4. DRAM 제품 수
+        # DRAM 제품 수
         dram_prod_count = run_count_query(
-            build_prod_count_query(query_table_name, prod_id_columns, DRAM_PROD_SUBQUERY, partition_condition)
+            build_prod_count_query(
+                query_table_name, prod_id_columns, DRAM_PROD_SUBQUERY, partition_condition
+            )
         )
 
-        # Step 5. HBM Row Count / 제품 수
+        # HBM Row Count / 제품 수
         hbm_row_count = run_count_query(
-            build_row_count_query(query_table_name, prod_id_columns, HBM_PROD_SUBQUERY, partition_condition)
+            build_row_count_query(
+                query_table_name, prod_id_columns, HBM_PROD_SUBQUERY, partition_condition
+            )
         )
         hbm_prod_count = 0
         if hbm_row_count > 0:
             hbm_prod_count = run_count_query(
-                build_prod_count_query(query_table_name, prod_id_columns, HBM_PROD_SUBQUERY, partition_condition)
+                build_prod_count_query(
+                    query_table_name, prod_id_columns, HBM_PROD_SUBQUERY, partition_condition
+                )
             )
 
-        # Step 7. 보유 여부(Y/N) / 비율
+        # 보유 여부(Y/N) / 비율
         table_result["국가핵심기술(DRAM) Row Count"] = dram_row_count
         table_result["국가핵심기술(DRAM) 제품 수"] = dram_prod_count
         table_result["국가핵심기술(DRAM) 보유 여부"] = "Y" if dram_row_count >= 1 else "N"
@@ -349,10 +358,7 @@ def investigate_table(table_name, prod_id_columns, needs_partition_condition=Fal
         table_result["HBM Row 비율"] = calculate_ratio(hbm_row_count, total_row_count)
 
     except Exception as error:
-        if needs_partition_condition:
-            error_message = f"조회 실패(파티션 조건 적용): {error}"
-        else:
-            error_message = f"조회 실패: {error}"
+        error_message = f"조회 실패: {error}"
 
     return table_result, error_message
 
@@ -363,33 +369,15 @@ def investigate_table(table_name, prod_id_columns, needs_partition_condition=Fal
 def main():
     start_time = time.time()
 
-    table_to_prod_columns = load_tables_and_prod_id_columns(INPUT_FILE)
-    table_names = list(table_to_prod_columns.keys())
+    if not os.path.exists(PARTITION_TABLE_FILE):
+        print(f"[에러] {PARTITION_TABLE_FILE} 파일이 없습니다.")
+        return
 
-    # 파티션 조건이 필요한 테이블 목록
-    partition_table_names = load_partition_table_names(PARTITION_TABLE_FILE)
-
-    # input에 없는 테이블이 목록에 있으면 알려준다 (오타 확인용)
-    input_table_names = {normalize_table_name(name) for name in table_names}
-    not_found_names = partition_table_names - input_table_names
-    if not_found_names:
-        print(f"[안내] {PARTITION_TABLE_FILE}에는 있지만 input에 없는 테이블 {len(not_found_names)}개:")
-        for name in sorted(not_found_names):
-            print(f"    - {name}")
-
-    # 재조회 모드: 파티션 조건이 필요한 테이블만 조사
-    output_file = OUTPUT_FILE
-    if ONLY_RUN_PARTITION_TABLES:
-        table_names = [
-            name for name in table_names
-            if normalize_table_name(name) in partition_table_names
-        ]
-        output_file = OUTPUT_FILE.replace(".xlsx", "_파티션테이블_재조회.xlsx")
+    table_names = load_partition_table_names(PARTITION_TABLE_FILE)
+    table_to_prod_columns = find_prod_id_columns(COLUMN_INFO_FILE, table_names)
 
     total_table_count = len(table_names)
     print(f"조사 대상 테이블: {total_table_count}개 (동시 조회 {MAX_WORKERS}개)")
-    print(f"그중 파티션 조건 적용 테이블: "
-          f"{sum(normalize_table_name(n) in partition_table_names for n in table_names)}개")
 
     results_by_table = {}
     errors = []
@@ -400,10 +388,7 @@ def main():
         future_to_table = {}
         for table_name in table_names:
             prod_id_columns = table_to_prod_columns[table_name]
-            needs_partition_condition = normalize_table_name(table_name) in partition_table_names
-            future = executor.submit(
-                investigate_table, table_name, prod_id_columns, needs_partition_condition
-            )
+            future = executor.submit(investigate_table, table_name, prod_id_columns)
             future_to_table[future] = table_name
 
         # 끝나는 순서대로 결과 받기
@@ -423,12 +408,12 @@ def main():
                 + (f"  ※ {error_message}" if error_message else "")
             )
 
-    # input 파일에 있던 테이블 순서대로 정렬해서 저장
+    # error_table.txt 에 있던 테이블 순서대로 정렬해서 저장
     result_rows = [results_by_table[table_name] for table_name in table_names]
     result_df = pd.DataFrame(result_rows)
     error_df = pd.DataFrame(errors, columns=["테이블명", "내용"])
 
-    with pd.ExcelWriter(output_file, engine="openpyxl") as writer:
+    with pd.ExcelWriter(OUTPUT_FILE, engine="openpyxl") as writer:
         result_df.to_excel(writer, sheet_name="적재현황", index=False)
         error_df.to_excel(writer, sheet_name="확인필요", index=False)
 
@@ -437,9 +422,9 @@ def main():
     hbm_table_count = (result_df["국가핵심기술(HBM) 보유 여부"] == "Y").sum()
 
     print("=" * 60)
-    print(f"완료: {output_file} (소요 {elapsed_minutes:.1f}분)")
+    print(f"완료: {OUTPUT_FILE} (소요 {elapsed_minutes:.1f}분)")
     print(f"DRAM 보유 테이블: {dram_table_count}개 / HBM 보유 테이블: {hbm_table_count}개")
-    print(f"확인 필요(제품 ID 컬럼 없음, 조회 실패): {len(error_df)}개")
+    print(f"확인 필요(컬럼 정보 없음, 제품 ID 컬럼 없음, 조회 실패): {len(error_df)}개")
 
 
 if __name__ == "__main__":
