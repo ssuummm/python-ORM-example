@@ -3,18 +3,23 @@
 
 "파티션 조건이 WHERE 절에 꼭 있어야 해서" 에러가 난 테이블(error_table.txt)만 조회한다.
 
+[메모리를 적게 쓰도록 바꾼 방식]
+- 예전: 테이블마다 `prod_id IN (EHUB 서브쿼리)` 로 조인해서 COUNT
+        -> StarRocks가 큰 테이블 쪽으로 해시 테이블을 만들면 메모리 초과
+- 지금: 1) 보안 제품 ID 목록(DRAM / HBM)은 처음에 딱 한 번만 조회해서 Python에 보관
+        2) 각 테이블은 조인 없이 "제품 ID별 행 수"만 GROUP BY 로 받아옴
+        3) 보안 제품인지 판별, 합산, 제품 수(distinct) 계산은 전부 Python에서 처리
+  GROUP BY 메모리는 "행 수"가 아니라 "제품 ID 종류 수"에 비례해서 훨씬 가볍고,
+  한 구간을 한 번만 읽기 때문에 속도도 빨라진다.
+
 [동작 순서]
-1. error_table.txt 에서 다시 조회할 테이블 목록을 읽는다.
-2. 테이블마다 DESCRIBE 로 컬럼 목록을 조회해서,
-   컬럼명에 'prod_id'가 들어간 컬럼을 찾는다.
-3. 테이블마다 {테이블}$partitions 에서 파티션 값을 읽어 1년 단위 구간으로 나눈다.
-   예) `mt` BETWEEN '202108' AND '202112', `mt` BETWEEN '202201' AND '202212', ...
-4. 여러 테이블을 동시에(병렬로) StarRocks에 조회해서 아래 값을 구한다.
-   (테이블 안에서는 1년 구간씩 차례로 조회한 뒤 합산)
-   - 총 Row 수
-   - DRAM / HBM 국가핵심기술 Row Count
-   ※ 제품 수(distinct)는 메모리 초과 문제로 조회하지 않고 "메모리 초과"로 기재
-5. 결과를 엑셀 파일로 저장한다.
+1. error_table.txt 에서 조회할 테이블 목록을 읽는다.
+2. EHUB 에서 DRAM / HBM 보안 제품 ID 목록을 한 번만 조회한다.
+3. 테이블마다
+   - DESCRIBE 로 컬럼 목록을 조회해서 'prod_id'가 들어간 컬럼을 찾는다.
+   - {테이블}$partitions 에서 파티션 값을 읽어 1년(또는 1개월) 단위 구간으로 나눈다.
+   - 구간마다 "제품 ID별 행 수"를 받아서 Python에서 합산한다.
+4. 결과를 엑셀 파일로 저장한다.
 
 [실행 방법]
     python check_secu_prod_tables.py
@@ -39,26 +44,30 @@ dotenv.load_dotenv()
 # ============================================================
 # 설정값 (필요하면 여기만 바꾸면 됩니다)
 # ============================================================
-# 다시 조회할 테이블 목록 (한 줄에 테이블명 1개)
+# 조회할 테이블 목록 (한 줄에 테이블명 1개)
 PARTITION_TABLE_FILE = "error_table.txt"
 
 OUTPUT_FILE = "국가핵심기술_적재현황_파티션테이블.xlsx"
 CATALOG = "lake_catalog"
 
-# 동시에 조회할 테이블 개수. 너무 크게 잡으면 StarRocks에 부하가 갈 수 있으니 4~10 정도 권장
-MAX_WORKERS = 8
+# 동시에 조회할 테이블 개수. StarRocks 부하가 크면 1~2로 낮추세요
+MAX_WORKERS = 1
 
-# 국가핵심기술(DRAM) 제품 ID 목록을 구하는 서브쿼리
-DRAM_PROD_SUBQUERY = """
-    SELECT prod_id
+# 파티션을 나누는 단위: "year"(1년 단위) 또는 "month"(1개월 단위)
+# 1년 단위로도 메모리 에러가 나면 "month"로 바꾸세요
+SPLIT_UNIT = "year"
+
+# 국가핵심기술(DRAM) 제품 ID 목록 (처음에 한 번만 조회)
+DRAM_PROD_LIST_QUERY = """
+    SELECT DISTINCT prod_id
     FROM EHUB.ehub_hub_gif_prod_m
     WHERE prod_family_val = 'DRAM'
       AND secu_prod_yn = 'Y'
 """
 
-# 국가핵심기술(HBM) 제품 ID 목록을 구하는 서브쿼리
-HBM_PROD_SUBQUERY = """
-    SELECT prod_id
+# 국가핵심기술(HBM) 제품 ID 목록 (처음에 한 번만 조회)
+HBM_PROD_LIST_QUERY = """
+    SELECT DISTINCT prod_id
     FROM EHUB.ehub_hub_gif_prod_m
     WHERE prod_family_val = 'DRAM'
       AND secu_prod_yn = 'Y'
@@ -79,14 +88,8 @@ def get_lakehouse():
     return thread_storage.lakehouse
 
 
-def run_count_query(query):
-    """COUNT 결과 1개(숫자)를 돌려주는 쿼리를 실행하고, 그 숫자를 반환한다."""
-    lakehouse = get_lakehouse()
-    result = lakehouse.execute_pd(query=query, catalog=CATALOG)
-    value = result.iloc[0, 0]
-    if pd.isna(value):
-        return 0
-    return int(value)
+def run_query(query):
+    return get_lakehouse().execute_pd(query=query, catalog=CATALOG)
 
 
 # ============================================================
@@ -103,7 +106,7 @@ def get_query_table_name(table_name):
 
 
 # ============================================================
-# Step 1. 다시 조회할 테이블 목록 읽기
+# Step 1. 조회할 테이블 목록 읽기
 # ============================================================
 def load_partition_table_names(partition_table_file):
     """
@@ -123,17 +126,26 @@ def load_partition_table_names(partition_table_file):
 
 
 # ============================================================
-# Step 2. 제품 ID 컬럼 찾기 (DESCRIBE 로 컬럼 목록 조회)
+# Step 2. 보안 제품 ID 목록 가져오기 (한 번만 실행)
+# ============================================================
+def load_secu_prod_ids(query):
+    """보안 제품 ID 목록을 조회해서 set(집합)으로 돌려준다. (빠르게 포함 여부 확인용)"""
+    prod_df = run_query(query)
+    prod_ids = set()
+    for prod_id in prod_df.iloc[:, 0].dropna():
+        prod_ids.add(str(prod_id).strip())
+    return prod_ids
+
+
+# ============================================================
+# Step 3-1. 제품 ID 컬럼 찾기 (DESCRIBE 로 컬럼 목록 조회)
 # ============================================================
 def find_prod_id_columns(query_table_name):
     """
     DESCRIBE 결과에서 컬럼명에 'prod_id'가 들어간 컬럼을 모두 찾는다.
     (DESCRIBE 는 데이터를 읽지 않는 메타정보 조회라 파티션 조건이 필요 없음)
     """
-    describe_df = get_lakehouse().execute_pd(
-        query=f"DESCRIBE {query_table_name}",
-        catalog=CATALOG,
-    )
+    describe_df = run_query(f"DESCRIBE {query_table_name}")
 
     # DESCRIBE 결과의 첫 번째 컬럼(Field)이 컬럼명
     column_names = describe_df.iloc[:, 0].dropna().astype(str)
@@ -148,24 +160,20 @@ def find_prod_id_columns(query_table_name):
 
 
 # ============================================================
-# Step 3. 1년 단위 파티션 조건 만들기 ($partitions 메타데이터 테이블 활용)
+# Step 3-2. 파티션 구간 나누기 ($partitions 메타데이터 테이블 활용)
 # ============================================================
-def get_yearly_partition_conditions(query_table_name):
+def get_split_partition_conditions(query_table_name):
     """
     {테이블}$partitions 의 partition_value(예: {"mt":"202108"})를 모두 읽어서
-    파티션 값을 연도(앞 4자리)별로 묶고, 연도마다 조건을 1개씩 만든다.
-    연도 안에서는 실제 있는 파티션의 최솟값~최댓값을 쓰므로 구간끼리 겹치지 않는다.
+    파티션 값을 연도(앞 4자리) 또는 연월(앞 6자리)별로 묶고, 묶음마다 조건을 1개씩 만든다.
+    묶음 안에서는 실제 있는 파티션의 최솟값~최댓값을 쓰므로 구간끼리 겹치지 않는다.
 
-    예) 파티션이 202108 ~ 202611 이면
+    예) SPLIT_UNIT = "year", 파티션이 202108 ~ 202611 이면
         `mt` BETWEEN '202108' AND '202112'
         `mt` BETWEEN '202201' AND '202212'
         ...
-        `mt` BETWEEN '202601' AND '202611'
     """
-    partition_df = get_lakehouse().execute_pd(
-        query=f"SELECT partition_value FROM {query_table_name}$partitions",
-        catalog=CATALOG,
-    )
+    partition_df = run_query(f"SELECT partition_value FROM {query_table_name}$partitions")
 
     values_by_column = {}
     for raw_value in partition_df["partition_value"]:
@@ -187,75 +195,97 @@ def get_yearly_partition_conditions(query_table_name):
     # 파티션 컬럼이 여러 개면 첫 번째 컬럼 기준으로 나눈다
     partition_column = list(values_by_column.keys())[0]
 
-    # 연도(앞 4자리)별로 파티션 값 묶기
-    values_by_year = {}
-    for value in values_by_column[partition_column]:
-        year = value[:4]
-        values_by_year.setdefault(year, []).append(value)
+    # 묶는 기준 길이: 연도면 앞 4자리, 연월이면 앞 6자리
+    group_key_length = 6 if SPLIT_UNIT == "month" else 4
 
-    yearly_conditions = []
-    for year in sorted(values_by_year.keys()):
-        min_value = min(values_by_year[year])
-        max_value = max(values_by_year[year])
-        yearly_conditions.append(
+    values_by_group = {}
+    for value in values_by_column[partition_column]:
+        group_key = value[:group_key_length]
+        values_by_group.setdefault(group_key, []).append(value)
+
+    split_conditions = []
+    for group_key in sorted(values_by_group.keys()):
+        min_value = min(values_by_group[group_key])
+        max_value = max(values_by_group[group_key])
+        split_conditions.append(
             f"`{partition_column}` BETWEEN '{min_value}' AND '{max_value}'"
         )
 
-    return yearly_conditions
+    return split_conditions
 
 
 # ============================================================
-# Step 4. 국가핵심기술 Row Count / 총 Row 수 쿼리 만들기
+# Step 3-3. 구간별 "제품 ID별 행 수" 받아서 Python에서 집계
 # ============================================================
-def build_total_row_query(table_name, partition_condition):
-    return f"SELECT COUNT(*) FROM {table_name} WHERE {partition_condition}"
-
-
-def build_row_count_query(table_name, prod_id_columns, prod_subquery, partition_condition):
+def build_group_count_query(table_name, prod_id_columns, partition_condition):
     """
-    제품 ID 컬럼 중 하나라도 국가핵심기술 제품 ID에 해당하면 1개 Row로 센다.
-    WHERE 파티션조건 AND (제품조건1 OR 제품조건2 ...)
+    조인 없이 제품 ID(조합)별 행 수만 센다.
+    예) SELECT `prod_id`, COUNT(*) AS row_count
+        FROM mes.테이블
+        WHERE `mt` BETWEEN '202201' AND '202212'
+        GROUP BY `prod_id`
+    제품 ID 컬럼이 여러 개면 GROUP BY 에 모두 넣어서
+    "어느 컬럼이든 하나라도 보안 제품인 행"을 Python에서 정확히 셀 수 있게 한다.
     """
-    conditions = []
-    for column_name in prod_id_columns:
-        conditions.append(f"`{column_name}` IN ({prod_subquery})")
-
-    prod_condition = "\n       OR ".join(conditions)
+    column_list = ", ".join(f"`{column_name}`" for column_name in prod_id_columns)
 
     query = f"""
-    SELECT COUNT(*)
+    SELECT {column_list}, COUNT(*) AS row_count
     FROM {table_name}
     WHERE {partition_condition}
-      AND ({prod_condition})
+    GROUP BY {column_list}
     """
     return query
 
 
-def count_by_year(yearly_conditions, make_query):
+def build_total_row_query(table_name, partition_condition):
+    return f"SELECT COUNT(*) FROM {table_name} WHERE {partition_condition}"
+
+
+def is_secu_row(prod_id_values, secu_prod_ids):
+    """한 행의 제품 ID 값들 중 하나라도 보안 제품이면 True"""
+    for prod_id in prod_id_values:
+        if prod_id in secu_prod_ids:
+            return True
+    return False
+
+
+def summarize_group_counts(group_df, prod_id_columns, secu_prod_ids):
     """
-    연도별 조건마다 쿼리를 실행하고 결과를 모두 더한다.
-    make_query: 파티션 조건 1개를 받아서 쿼리문을 돌려주는 함수
+    "제품 ID별 행 수" 결과에서
+    - 보안 제품에 해당하는 행 수 합계
+    - 발견된 보안 제품 ID 목록(set)
+    을 구한다.
     """
-    total_count = 0
-    for partition_condition in yearly_conditions:
-        total_count += run_count_query(make_query(partition_condition))
-    return total_count
+    secu_row_count = 0
+    found_secu_prod_ids = set()
+
+    for _, row in group_df.iterrows():
+        # 제품 ID 값들을 문자열로 맞춘다 (NULL 은 빈 문자열)
+        prod_id_values = []
+        for column_name in prod_id_columns:
+            value = row[column_name]
+            prod_id_values.append("" if pd.isna(value) else str(value).strip())
+
+        if is_secu_row(prod_id_values, secu_prod_ids):
+            secu_row_count += int(row["row_count"])
+            for prod_id in prod_id_values:
+                if prod_id in secu_prod_ids:
+                    found_secu_prod_ids.add(prod_id)
+
+    return secu_row_count, found_secu_prod_ids
 
 
 # ============================================================
-# 테이블 1개 조사하기 (이 함수가 병렬로 여러 번 동시에 실행됨)
+# 테이블 1개 조사하기 (이 함수가 병렬로 여러 번 동시에 실행될 수 있음)
 # ============================================================
-# 제품 수(distinct)는 메모리 초과로 구하지 않고 이 문구로 채운다
-PROD_COUNT_SKIPPED = "메모리 초과"
-
-
 def calculate_ratio(part_count, total_count):
     if total_count == 0:
         return 0.0
     return round(part_count / total_count * 100, 4)
 
 
-def investigate_table(table_name):
+def investigate_table(table_name, dram_prod_ids, hbm_prod_ids):
     # 쿼리에서 쓸 테이블명 (mes 테이블은 'mes.' 스키마를 붙임)
     query_table_name = get_query_table_name(table_name)
 
@@ -266,10 +296,10 @@ def investigate_table(table_name):
         "적용 파티션 조건": None,
         "국가핵심기술(DRAM) 보유 여부": "N",
         "국가핵심기술(DRAM) Row Count": 0,
-        "국가핵심기술(DRAM) 제품 수": PROD_COUNT_SKIPPED,
+        "국가핵심기술(DRAM) 제품 수": 0,
         "국가핵심기술(HBM) 보유 여부": "N",
         "국가핵심기술(HBM) Row Count": 0,
-        "국가핵심기술(HBM) 제품 수": PROD_COUNT_SKIPPED,
+        "국가핵심기술(HBM) 제품 수": 0,
         "총 Row 수": None,
         "DRAM Row 비율": 0.0,
         "HBM Row 비율": 0.0,
@@ -277,55 +307,64 @@ def investigate_table(table_name):
     error_message = None
 
     try:
-        # Step 2. 제품 ID 컬럼 찾기
+        # 제품 ID 컬럼 찾기
         prod_id_columns = find_prod_id_columns(query_table_name)
         table_result["제품 ID 컬럼명"] = ", ".join(prod_id_columns)
 
-        # Step 3. 1년 단위 파티션 조건 만들기
-        yearly_conditions = get_yearly_partition_conditions(query_table_name)
+        # 파티션 구간 나누기
+        split_conditions = get_split_partition_conditions(query_table_name)
+        unit_name = "1개월" if SPLIT_UNIT == "month" else "1년"
         table_result["적용 파티션 조건"] = (
-            f"1년 단위 {len(yearly_conditions)}개 구간: "
-            + " / ".join(yearly_conditions)
+            f"{unit_name} 단위 {len(split_conditions)}개 구간: "
+            + " / ".join(split_conditions)
         )
 
-        # 총 Row 수 (연도별 합산)
-        total_row_count = count_by_year(
-            yearly_conditions,
-            lambda condition: build_total_row_query(query_table_name, condition),
-        )
-        table_result["총 Row 수"] = total_row_count
-
-        # 제품 ID 컬럼이 없거나, 테이블이 비어 있으면 더 조회할 필요 없음
+        # 제품 ID 컬럼이 없으면 총 Row 수만 구한다
         if len(prod_id_columns) == 0:
+            total_row_count = 0
+            for partition_condition in split_conditions:
+                count_df = run_query(build_total_row_query(query_table_name, partition_condition))
+                total_row_count += int(count_df.iloc[0, 0] or 0)
+            table_result["총 Row 수"] = total_row_count
             error_message = "제품 ID 컬럼 없음 (DRAM/HBM 조회 생략)"
             return table_result, error_message
-        if total_row_count == 0:
-            return table_result, error_message
 
-        # DRAM Row Count (연도별 합산)
-        dram_row_count = count_by_year(
-            yearly_conditions,
-            lambda condition: build_row_count_query(
-                query_table_name, prod_id_columns, DRAM_PROD_SUBQUERY, condition
-            ),
-        )
-
-        # HBM Row Count (연도별 합산)
-        # DRAM Row가 0이면, HBM(DRAM의 일부)도 0이므로 조회 생략
+        total_row_count = 0
+        dram_row_count = 0
         hbm_row_count = 0
-        if dram_row_count > 0:
-            hbm_row_count = count_by_year(
-                yearly_conditions,
-                lambda condition: build_row_count_query(
-                    query_table_name, prod_id_columns, HBM_PROD_SUBQUERY, condition
-                ),
-            )
+        found_dram_prod_ids = set()
+        found_hbm_prod_ids = set()
 
-        # 보유 여부(Y/N) / 비율
+        # 구간마다 "제품 ID별 행 수"를 받아서 합산
+        for partition_condition in split_conditions:
+            group_df = run_query(
+                build_group_count_query(query_table_name, prod_id_columns, partition_condition)
+            )
+            if len(group_df) == 0:
+                continue
+
+            # 총 Row 수 = 모든 제품 ID(조합)의 행 수 합계 (제품 ID가 NULL 인 행도 포함)
+            total_row_count += int(group_df["row_count"].sum())
+
+            # DRAM
+            secu_rows, secu_ids = summarize_group_counts(group_df, prod_id_columns, dram_prod_ids)
+            dram_row_count += secu_rows
+            found_dram_prod_ids |= secu_ids
+
+            # HBM
+            secu_rows, secu_ids = summarize_group_counts(group_df, prod_id_columns, hbm_prod_ids)
+            hbm_row_count += secu_rows
+            found_hbm_prod_ids |= secu_ids
+
+        # 결과 채우기
+        table_result["총 Row 수"] = total_row_count
+
         table_result["국가핵심기술(DRAM) Row Count"] = dram_row_count
+        table_result["국가핵심기술(DRAM) 제품 수"] = len(found_dram_prod_ids)
         table_result["국가핵심기술(DRAM) 보유 여부"] = "Y" if dram_row_count >= 1 else "N"
 
         table_result["국가핵심기술(HBM) Row Count"] = hbm_row_count
+        table_result["국가핵심기술(HBM) 제품 수"] = len(found_hbm_prod_ids)
         table_result["국가핵심기술(HBM) 보유 여부"] = "Y" if hbm_row_count >= 1 else "N"
 
         table_result["DRAM Row 비율"] = calculate_ratio(dram_row_count, total_row_count)
@@ -349,8 +388,13 @@ def main():
 
     table_names = load_partition_table_names(PARTITION_TABLE_FILE)
 
+    # 보안 제품 ID 목록은 처음에 한 번만 조회
+    dram_prod_ids = load_secu_prod_ids(DRAM_PROD_LIST_QUERY)
+    hbm_prod_ids = load_secu_prod_ids(HBM_PROD_LIST_QUERY)
+    print(f"보안 제품 ID: DRAM {len(dram_prod_ids)}개 / HBM {len(hbm_prod_ids)}개")
+
     total_table_count = len(table_names)
-    print(f"조사 대상 테이블: {total_table_count}개 (동시 조회 {MAX_WORKERS}개)")
+    print(f"조사 대상 테이블: {total_table_count}개 (동시 조회 {MAX_WORKERS}개, 구간 단위 {SPLIT_UNIT})")
 
     results_by_table = {}
     errors = []
@@ -360,7 +404,7 @@ def main():
         # 모든 테이블 조사를 작업으로 등록
         future_to_table = {}
         for table_name in table_names:
-            future = executor.submit(investigate_table, table_name)
+            future = executor.submit(investigate_table, table_name, dram_prod_ids, hbm_prod_ids)
             future_to_table[future] = table_name
 
         # 끝나는 순서대로 결과 받기
