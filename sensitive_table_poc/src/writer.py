@@ -38,10 +38,11 @@ def format_tags(result: dict) -> tuple[str, str]:
     return names, reasons
 
 
-SUMMARY_COLUMNS = ["table_id", "sys_cd", "decision", "confidence",
+# 결과 엑셀의 열 순서 (A열부터)
+SUMMARY_COLUMNS = ["table_id", "sys_cd", "decision", "decision_reason",
                    "sensitive_columns", "row_conditions", "matched_keywords",
                    "high_risk_tag", "high_risk_tag_reason",                    # tagger 결과
-                   "needs_review", "review_reasons", "reason", "error"]
+                   "confidence", "needs_review", "review_reason", "error"]
 
 
 def write_summary(out_dir: Path) -> Path:
@@ -56,15 +57,23 @@ def write_summary(out_dir: Path) -> Path:
     for r in latest.values():
         sd = r.get("sensitive_data", [])
         tag_names, tag_reasons = format_tags(r)
-        rows.append([
-            r["table_id"], r["sys_cd"], r["decision"], r.get("confidence"),
-            " | ".join(s["column_name"] for s in sd if s["type"] == "column"),
-            " | ".join(s["row_condition"] or "" for s in sd if s["type"] == "row_condition"),
-            " | ".join(sorted({f'{m["keyword_id"]}:{m["keyword"]}' for s in sd for m in s["matched_keywords"]})),
-            tag_names, tag_reasons,                                             # tagger 결과
-            r.get("needs_review"), " | ".join(r.get("review_reasons", [])),
-            r.get("reason", ""), r.get("error") or "",
-        ])
+        # 민감 컬럼 + 행 조건의 기준 컬럼 (중복 없이, 나온 순서대로)
+        sensitive_columns = list(dict.fromkeys(s["column_name"] for s in sd if s.get("column_name")))
+        rows.append({
+            "table_id": r["table_id"],
+            "sys_cd": r["sys_cd"],
+            "decision": r["decision"],
+            "decision_reason": r.get("decision_reason", ""),
+            "sensitive_columns": " | ".join(sensitive_columns),
+            "row_conditions": " | ".join(s["row_condition"] or "" for s in sd if s["type"] == "row_condition"),
+            "matched_keywords": " | ".join(sorted({f'{m["keyword_id"]}:{m["keyword"]}' for s in sd for m in s["matched_keywords"]})),
+            "high_risk_tag": tag_names,                                         # tagger 결과
+            "high_risk_tag_reason": tag_reasons,
+            "confidence": r.get("confidence"),
+            "needs_review": r.get("needs_review"),
+            "review_reason": " | ".join(r.get("review_reason", [])),
+            "error": r.get("error") or "",
+        })
 
     timestamp = datetime.now().strftime("%m%d%H%M")   # 월·일·시·분, 예: 11181647
     path = out_dir / f"result_{timestamp}.xlsx"

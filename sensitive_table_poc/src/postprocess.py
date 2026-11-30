@@ -32,7 +32,7 @@ def merge_decisions(ds: list[LLMDecision]) -> LLMDecision:
         decision="sensitive" if sens else "non-sensitive",
         sensitive_data=[i for d in ds for i in d.sensitive_data],
         non_sensitive_candidates=[i for d in ds for i in d.non_sensitive_candidates],
-        reason=" / ".join(f"[{n}] {d.reason}" for n, d in enumerate(ds, 1) if d.reason),
+        decision_reason=" / ".join(f"[{n}] {d.decision_reason}" for n, d in enumerate(ds, 1) if d.decision_reason),
         # 민감: 가장 확신 있는 근거 1개로 충분 / 비민감: 가장 약한 묶음이 전체 확신도
         confidence=max(d.confidence for d in sens) if sens else min(d.confidence for d in ds),
         needs_review=any(d.needs_review for d in ds),
@@ -143,7 +143,7 @@ def finalize(table: TableMeta, d: LLMDecision, kw_index: dict[str, Keyword],
     return TableResult(
         table_id=table.table_id, sys_cd=table.sys_cd,
         decision=decision, sensitive_data=findings, non_sensitive_candidates=non_sens,
-        reason=d.reason, confidence=d.confidence,
-        needs_review=bool(review), review_reasons=list(dict.fromkeys(review)),
+        decision_reason=d.decision_reason, confidence=d.confidence,
+        needs_review=bool(review), review_reason=list(dict.fromkeys(review)),
         validation_warnings=warnings, prefilter_hit_count=len(hits), meta=meta,
     )

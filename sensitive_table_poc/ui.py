@@ -661,7 +661,7 @@ def detail_html(full: pd.DataFrame, table_id: str) -> str:
                     f"padding:6px 8px;margin:3px 0'>{html.escape(c.strip())}</div>"
                     for c in row["row_conditions"].split(" | ") if c.strip()) or "-"
     reviews = "".join(f"<div style='margin:3px 0'>{html.escape(r.strip())}</div>"
-                      for r in row["review_reasons"].split(" | ") if r.strip()) or "-"
+                      for r in row["review_reason"].split(" | ") if r.strip()) or "-"
     meta = STATE.table_info.get(table_id)
     kor_name, source_table = (meta.table_kor_name, meta.source_table) if meta else ("", "")
     lock = " <span title='잠금 테이블'>🔒</span>" if is_locked(table_id) else ""
@@ -677,7 +677,7 @@ def detail_html(full: pd.DataFrame, table_id: str) -> str:
             + section("민감 행 조건", conds)
             + section("매칭 키워드", html.escape(row["matched_keywords"]) or "-")
             + section("고위험 유형", tag_reasons)
-            + section("판정 이유", html.escape(row["reason"]) or "-")
+            + section("판정 이유", html.escape(row["decision_reason"]) or "-")
             + section("추가 검토 필요 사항", reviews)
             + (section("error", html.escape(row["error"]), "color:#d8434b") if row["error"] else ""))
 

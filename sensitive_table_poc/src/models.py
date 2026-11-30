@@ -87,7 +87,7 @@ class LLMDecision(BaseModel):
     decision: Literal["sensitive", "non-sensitive"]
     sensitive_data: list[SensitiveItem] = Field(default_factory=list)
     non_sensitive_candidates: list[CandidateNote] = Field(default_factory=list)
-    reason: str = ""
+    decision_reason: str = ""      # 테이블 전체 판정 요약
     confidence: float = Field(ge=0.0, le=1.0)
     needs_review: bool = False
     review_reason: str = ""
@@ -100,6 +100,8 @@ class LLMDecision(BaseModel):
             return data
         if "sensitive data" in data and "sensitive_data" not in data:
             data["sensitive_data"] = data.pop("sensitive data")
+        if "reason" in data and "decision_reason" not in data:   # 예전 프롬프트의 "reason"도 받아 준다
+            data["decision_reason"] = data.pop("reason")
         d = data.get("decision")
         if isinstance(d, str):
             d = d.strip().lower().replace("_", "-").replace(" ", "-")
@@ -144,11 +146,11 @@ class TableResult(BaseModel):
     decision: Literal["sensitive", "non-sensitive", "error"]
     sensitive_data: list[SensitiveFinding] = Field(default_factory=list)
     non_sensitive_candidates: list[CandidateNote] = Field(default_factory=list)
-    reason: str = ""
+    decision_reason: str = ""      # 테이블 전체 판정 요약
     confidence: float = 0.0
     high_risk_tags: list[HighRiskTag] = Field(default_factory=list)
     needs_review: bool = False
-    review_reasons: list[str] = Field(default_factory=list)
+    review_reason: list[str] = Field(default_factory=list)   # 검토 필요 사유 (여러 개)
     validation_warnings: list[str] = Field(default_factory=list)
     prefilter_hit_count: int = 0
     meta: dict[str, Any] = Field(default_factory=dict)

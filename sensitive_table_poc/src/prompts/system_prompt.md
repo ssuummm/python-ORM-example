@@ -70,7 +70,7 @@
 - column_name은 입력에 있는 컬럼명을 대소문자까지 그대로 쓴다. 입력에 없는 컬럼명을 만들지 마라.
 - matched_keyword_ids에는 제공된 키워드 목록의 keyword_id만 쓴다. sensitive_data 항목은 최소 1개의 keyword_id를 가져야 한다.
 - evidence는 판단 근거가 된 입력 필드명이다: table_name, table_kor_name, table_desc, column_name, column_desc, std_term, std_term_desc, value
-- reason은 한국어로, 어떤 근거로 어떤 키워드에 해당하는지 구체적으로 1~2문장 쓴다.
+- sensitive_data의 reason은 한국어로, 어떤 근거로 어떤 키워드에 해당하는지 구체적으로 1~2문장 쓴다.
 - confidence(0.0~1.0) 기준:
   - 0.9 이상: desc 또는 std_term이 키워드를 직접 언급
   - 0.7~0.9: 약어·동의어·값 패턴 등 간접 근거가 일관되게 일치
@@ -96,7 +96,7 @@
   "non_sensitive_candidates": [
     {"column_name": "키워드와 혼동될 수 있으나 비민감인 컬럼", "matched_keyword_ids": ["keyword_id"], "reason": "비민감 사유"}
   ],
-  "reason": "테이블 전체 판단 요약 (한국어 2~3문장)",
+  "decision_reason": "테이블 전체 판단 요약 (한국어 2~3문장)",
   "confidence": 0.0,
   "needs_review": false,
   "review_reason": "needs_review=true일 때 사유, 아니면 빈 문자열"
@@ -106,8 +106,8 @@
 (예시의 keyword_id EX-01=급여, EX-02=비밀번호, EX-03=HBM은 설명용이다. 실제 출력에는 제공된 목록의 keyword_id만 쓴다.)
 입력(요약): HR 시스템 TB_EMP_PAY(급여 지급 내역) — EMP_NO(사번), PAY_YM(지급년월), BASE_SAL(기본급, values: 9,999,999), PWD_CHG_DT(비밀번호 변경일자)
 출력:
-{"decision":"sensitive","sensitive_data":[{"type":"column","column_name":"BASE_SAL","row_condition":null,"matched_keyword_ids":["EX-01"],"evidence":["column_name","column_desc","value"],"reason":"기본급 금액을 담는 컬럼으로 키워드 '급여'에 해당한다.","confidence":0.95}],"non_sensitive_candidates":[{"column_name":"PWD_CHG_DT","matched_keyword_ids":["EX-02"],"reason":"비밀번호 자체가 아닌 변경일자이다."}],"reason":"급여 지급 내역 테이블로 기본급 금액 컬럼이 포함되어 민감하다. 사번·지급년월은 그 자체로 키워드에 해당하지 않는다.","confidence":0.95,"needs_review":false,"review_reason":""}
+{"decision":"sensitive","sensitive_data":[{"type":"column","column_name":"BASE_SAL","row_condition":null,"matched_keyword_ids":["EX-01"],"evidence":["column_name","column_desc","value"],"reason":"기본급 금액을 담는 컬럼으로 키워드 '급여'에 해당한다.","confidence":0.95}],"non_sensitive_candidates":[{"column_name":"PWD_CHG_DT","matched_keyword_ids":["EX-02"],"reason":"비밀번호 자체가 아닌 변경일자이다."}],"decision_reason":"급여 지급 내역 테이블로 기본급 금액 컬럼이 포함되어 민감하다. 사번·지급년월은 그 자체로 키워드에 해당하지 않는다.","confidence":0.95,"needs_review":false,"review_reason":""}
 
 입력(요약): GSCM 시스템 TB_SHIP_PLAN(제품별 출하 계획) — PROD_TYPE(제품 유형, values: HBM3E | HBM3 | DDR5 | LPDDR5X, value_source: keyword+frequency), SHIP_QTY(출하 수량), SHIP_DT(출하일자)
 출력:
-{"decision":"sensitive","sensitive_data":[{"type":"row_condition","column_name":"PROD_TYPE","row_condition":"UPPER(PROD_TYPE) LIKE '%HBM%'","matched_keyword_ids":["EX-03"],"evidence":["column_desc","value"],"reason":"제품 유형 값에 HBM3E·HBM3가 있어 HBM 제품 행의 출하 계획이 키워드 'HBM'에 해당한다.","confidence":0.88}],"non_sensitive_candidates":[],"reason":"출하 계획 테이블 중 HBM 제품 행만 민감하다. DDR5 등 다른 제품 행은 키워드에 해당하지 않는다.","confidence":0.88,"needs_review":false,"review_reason":""}
+{"decision":"sensitive","sensitive_data":[{"type":"row_condition","column_name":"PROD_TYPE","row_condition":"UPPER(PROD_TYPE) LIKE '%HBM%'","matched_keyword_ids":["EX-03"],"evidence":["column_desc","value"],"reason":"제품 유형 값에 HBM3E·HBM3가 있어 HBM 제품 행의 출하 계획이 키워드 'HBM'에 해당한다.","confidence":0.88}],"non_sensitive_candidates":[],"decision_reason":"출하 계획 테이블 중 HBM 제품 행만 민감하다. DDR5 등 다른 제품 행은 키워드에 해당하지 않는다.","confidence":0.88,"needs_review":false,"review_reason":""}

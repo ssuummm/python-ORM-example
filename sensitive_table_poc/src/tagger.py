@@ -52,7 +52,7 @@ def build_tag_input(table: TableMeta, result: TableResult, kw_index: dict[str, K
             {"keyword": kw_index[k].keyword, "description": kw_index[k].description}
             for k in sorted(keyword_ids) if k in kw_index
         ],
-        "decision_reason": result.reason,
+        "decision_reason": result.decision_reason,
     }
 
 
@@ -71,11 +71,11 @@ class HighRiskTagger:
         try:
             result.high_risk_tags = self.tag(table, result, self.kw_index)
             if not result.high_risk_tags:
-                result.review_reasons.append("고위험 유형 미매핑")
+                result.review_reason.append("고위험 유형 미매핑")
         except Exception as e:
             log.warning("태그 매핑 실패: %s (%s)", table.table_id, e)
-            result.review_reasons.append(f"고위험 유형 태그 매핑 실패: {e}")
-        result.needs_review = bool(result.review_reasons)
+            result.review_reason.append(f"고위험 유형 태그 매핑 실패: {e}")
+        result.needs_review = bool(result.review_reason)
         return result
 
     def tag(self, table: TableMeta, result: TableResult, kw_index: dict[str, Keyword]) -> list[HighRiskTag]:

@@ -80,5 +80,5 @@ class SensitiveTableClassifier:
             meta["latency_ms"] = int((time.time() - t0) * 1000)
             return TableResult(table_id=table.table_id, sys_cd=table.sys_cd,
                                decision="error", needs_review=True,
-                               review_reasons=["처리 오류"], prefilter_hit_count=len(hits),
+                               review_reason=["처리 오류"], prefilter_hit_count=len(hits),
                                meta=meta, error=f"{type(e).__name__}: {e}")
