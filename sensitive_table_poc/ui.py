@@ -18,6 +18,7 @@ import gradio as gr
 import pandas as pd
 
 import app
+from src.config import load_settings
 from src.loader import load_tables, read_txt
 from src.prompt import PROMPT_DIR
 
@@ -717,6 +718,10 @@ def start_run(schema, model, effort):
         raise gr.Error(f"data/{table_path.name} 파일이 없습니다. 스키마 선택과 파일 이름을 확인해 주세요.")
     if not KEYWORDS_FILE.exists():
         raise gr.Error("data/keywords.txt 파일이 없습니다.")
+    try:
+        load_settings(model=model, reasoning_effort=effort)   # .env의 LLM 연결 정보 확인
+    except ValueError as e:
+        raise gr.Error(str(e))
     tables = load_tables(table_path)
     STATE.reset(total=len(tables))
     STATE.table_info = {t.table_id: t for t in tables}

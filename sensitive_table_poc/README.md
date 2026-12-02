@@ -30,20 +30,24 @@ src/
 ```bash
 pip install -r requirements.txt
 
-# LLM 연결 정보는 환경변수로 지정 (코드·UI에 넣지 않는다)
-export LLM_PROVIDER=openai LLM_BASE_URL=https://<gateway>/v1 LLM_API_KEY=<key>
+# LLM 연결 정보는 .env 파일에 적는다 (코드·UI에 넣지 않고, git에도 올리지 않는다)
+copy .env.example .env      # macOS·Linux: cp .env.example .env  → 파일을 열어 실제 값 입력
 
 python app.py        # 브라우저에 UI가 열린다
 ```
 
-| 환경변수 | 기본값 | 설명 |
+`.env` 항목 (같은 이름의 환경변수가 있으면 그 값이 우선, UI에서 고른 모델·추론 정도가 가장 우선)
+
+| 항목 | 기본값 | 설명 |
 |---|---|---|
+| LLM_BASE_URL, LLM_API_KEY | - | **필수.** 없으면 실행하지 않는다 |
 | LLM_PROVIDER | mock | mock / openai / anthropic (mock은 LLM 없이 흐름만 점검) |
-| LLM_BASE_URL, LLM_MODEL, LLM_API_KEY | - | 연결 정보 (모델·추론 정도는 UI에서 선택) |
+| LLM_MODEL | - | 기본 모델 (UI에서 선택 가능) |
+| LLM_TIMEOUT_SEC | 120 | LLM 응답 대기 시간(초) |
 | LLM_JSON_MODE | true | Gateway가 `response_format` 미지원이면 false |
 
 ## 입력 (data/ 폴더, git에 올리지 않음)
-- `data/keywords.txt`: sys_cd, keyword, description, equivalent_terms(| 구분), high_risk_tag, source, source_detail, history (탭 구분)
+- `data/keywords.txt`: sys_cd, keyword, description, equivalent_terms(| 구분), source, source_detail, history (탭 구분)
 - `data/datalake_crawling_result_{스키마}.txt`: 시스템코드, 스키마, 테이블명(물리), 테이블한글명, 원천테이블, 잠금여부, 설명,
   컬럼, 컬럼설명, 동치컬럼, 표준용어, 표준용어내용, 데이터타입, 샘플값(| 구분), 샘플산출방법 (탭 구분)
 

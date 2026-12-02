@@ -6,3 +6,6 @@ __pycache__/
 data/
 backup/
 output/
+
+# LLM 연결 정보(키·주소)는 .env에만 두고 올리지 않는다
+.env

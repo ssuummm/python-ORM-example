@@ -1,13 +1,19 @@
-"""실행 설정. 환경변수 값을 읽고, UI에서 고른 값(모델·추론 정도)으로 덮어쓴다."""
+"""실행 설정.
+
+값이 정해지는 순서 (뒤로 갈수록 우선):
+  1) class Settings의 기본값
+  2) .env 파일 / 환경변수 (LLM_BASE_URL, LLM_API_KEY 등 연결 정보)
+  3) UI에서 고른 값 (모델, 추론 정도)
+"""
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass, fields
+from pathlib import Path
 
+from dotenv import load_dotenv
 
-def _env_bool(name: str, default: bool) -> bool:
-    v = os.getenv(name)
-    return default if v is None else v.strip().lower() in ("1", "true", "yes", "y")
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"   # sensitive_table_poc/.env
 
 
 @dataclass
@@ -33,19 +39,43 @@ class Settings:
     prompt_version: str = "v0.1"
 
 
+# .env(또는 환경변수)에 반드시 있어야 하는 값. 하나라도 없으면 실행하지 않는다.
+REQUIRED_ENV = ("LLM_BASE_URL", "LLM_API_KEY")
+
+# 환경변수(.env) 이름 → Settings 항목. 설정된 항목만 덮어쓴다.
+ENV_VARS = {
+    "LLM_PROVIDER": "provider",
+    "LLM_BASE_URL": "base_url",
+    "LLM_API_KEY": "api_key",
+    "LLM_MODEL": "model",
+    "LLM_TEMPERATURE": "temperature",
+    "LLM_MAX_TOKENS": "max_tokens",
+    "LLM_TIMEOUT_SEC": "timeout_sec",
+    "LLM_JSON_MODE": "json_mode",
+}
+
+
 def load_settings(**overrides) -> Settings:
-    s = Settings(
-        provider=os.getenv("LLM_PROVIDER", "mock"),
-        base_url=os.getenv("LLM_BASE_URL", ""),
-        api_key=os.getenv("LLM_API_KEY", ""),
-        model=os.getenv("LLM_MODEL", ""),
-        temperature=float(os.getenv("LLM_TEMPERATURE", "0")),
-        max_tokens=int(os.getenv("LLM_MAX_TOKENS", "4096")),
-        timeout_sec=int(os.getenv("LLM_TIMEOUT_SEC", "120")),
-        json_mode=_env_bool("LLM_JSON_MODE", True),
-    )
+    """기본값(Settings) → .env·환경변수 → UI 선택값(overrides) 순서로 덮어쓴 설정을 돌려준다."""
+    load_dotenv(ENV_FILE)                              # .env를 읽는다 (이미 설정된 환경변수는 그대로 둔다)
+    missing = [name for name in REQUIRED_ENV if not (os.getenv(name) or "").strip()]
+    if missing:
+        raise ValueError(f"{ENV_FILE.name} 파일에 {', '.join(missing)} 값이 없습니다. "
+                         f".env.example을 참고해 {ENV_FILE} 파일을 작성해 주세요.")
+    s = Settings()
+    for env_name, field_name in ENV_VARS.items():
+        raw = os.getenv(env_name)
+        if raw is None or raw.strip() == "":
+            continue                                   # 값이 없으면 클래스 기본값 유지
+        default = getattr(s, field_name)
+        if isinstance(default, bool):
+            value = raw.strip().lower() in ("1", "true", "yes", "y")
+        else:
+            value = type(default)(raw.strip())         # int·float·str 기본값의 타입으로 변환
+        setattr(s, field_name, value)
+
     valid = {f.name for f in fields(Settings)}
-    for k, v in overrides.items():
+    for k, v in overrides.items():                     # UI에서 고른 값이 마지막으로 우선
         if v is not None and k in valid:
             setattr(s, k, v)
     return s
