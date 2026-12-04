@@ -79,6 +79,13 @@ DEFAULT_SCAN_LIMIT = 1_000_000  # 컬럼당 읽을 최대 행 수 (큰 테이블
 DEFAULT_SQL_CHUNK = 80          # SQL 1회에 묶을 컬럼 수
 DEFAULT_SQL_CONCURRENCY = 3     # 테이블 동시 조회 수
 
+# ### added: 2026.12.04 — 파티션 테이블 조회 설정
+# 파티션 범위가 넓고 SQL에 컬럼을 많이 묶으면, StarRocks가 SQL 실행 계획을 세우는 단계에서
+# 파티션 메타정보를 (UNION 갈래마다) 모두 읽느라 "planner use long time" 오류가 난다.
+PARTITION_RECENT = 3            # 최근 파티션 몇 개만 읽을지 (0 = 처음~마지막 전체)
+PARTITION_SQL_CHUNK = 10        # 파티션 조건이 붙은 SQL은 1회에 묶는 컬럼 수를 줄인다
+PLANNER_TIMEOUT_MS = 30_000     # 실행 계획 제한 시간 (StarRocks 기본 3000ms)
+
 
 # --------------------------------------------------------------------------
 # 작은 도우미
@@ -923,6 +930,8 @@ def build_value_sql(table: str, columns: list[str], top_n: int = DEFAULT_TOP_N,
         raise ValueError("columns 가 비어 있습니다.")
     quoted_table = _quote_table(table)
     where_sql = f" WHERE {where}" if where else ""        # ### added: 2026.12.04 — 파티션 테이블 재수집용
+    # 파티션 조건이 있으면 이 쿼리만 실행 계획 제한 시간을 늘린다 (세션 설정은 바꾸지 않음)
+    planner_hint = f"/*+ SET_VAR(new_planner_optimize_timeout={PLANNER_TIMEOUT_MS}) */ " if where else ""
     parts = []
     for col in columns:
         c = _quote_identifier(col)
@@ -936,7 +945,7 @@ def build_value_sql(table: str, columns: list[str], top_n: int = DEFAULT_TOP_N,
         )
     union_sql = "\n    UNION ALL\n".join(parts)
     return (
-        "SELECT column_name, SUBSTR(val, 1, 50) AS val, cnt\n"
+        f"SELECT {planner_hint}column_name, SUBSTR(val, 1, 50) AS val, cnt\n"
         "FROM (\n"
         "  SELECT column_name, val, cnt,\n"
         "         ROW_NUMBER() OVER (PARTITION BY column_name ORDER BY cnt DESC) AS rn\n"
@@ -1086,8 +1095,9 @@ class SampleValueCollector:
         self.lakehouse      # 접속 실패는 컬럼 오류로 삼키지 않고 그대로 올린다.
         values: dict[str, list[tuple[str, int]]] = {}
         errors: dict[str, str] = {}
-        for i in range(0, len(columns), self.chunk_size):
-            chunk = columns[i:i + self.chunk_size]
+        chunk_size = min(self.chunk_size, PARTITION_SQL_CHUNK) if where else self.chunk_size
+        for i in range(0, len(columns), chunk_size):
+            chunk = columns[i:i + chunk_size]
             try:
                 self._merge_rows(values, self._execute(table, chunk, where), chunk)
             except Exception as e:                                # noqa: BLE001
@@ -1134,7 +1144,9 @@ class SampleValueCollector:
     # -- 파티션 테이블 -------------------------------------------------------
     # ### added: 2026.12.04
     def partition_condition(self, table: str) -> str:
-        """{카탈로그}.{스키마}.{테이블}$PARTITIONS 에서 파티션의 처음 값과 마지막 값을 찾아 WHERE 조건을 만든다.
+        """{카탈로그}.{스키마}.{테이블}$PARTITIONS 에서 파티션 범위를 찾아 WHERE 조건을 만든다.
+
+        PARTITION_RECENT > 0 이면 최근 파티션 N개의 처음~마지막 값, 0 이면 전체 파티션의 처음~마지막 값.
 
         partition_value 예: {"mt":"202108"} → `mt` BETWEEN '202108' AND '202611'
         파티션 컬럼이 여러 개면 컬럼마다 조건을 만들어 AND 로 잇는다.
@@ -1157,8 +1169,11 @@ class SampleValueCollector:
         conditions = []
         for column, vals in values.items():          # 처음 값 = 가장 작은 값, 마지막 값 = 가장 큰 값
             order = (lambda v: int(v)) if all(v.isdigit() for v in vals) else str   # 숫자면 숫자 크기 순서로
-            first = min(vals, key=order).replace("'", "''")
-            last = max(vals, key=order).replace("'", "''")
+            vals = sorted(set(vals), key=order)
+            if PARTITION_RECENT > 0:                 # 최근 파티션 N개만 (계획 단계 부하·조회량 축소)
+                vals = vals[-PARTITION_RECENT:]
+            first = vals[0].replace("'", "''")
+            last = vals[-1].replace("'", "''")
             conditions.append(f"{_quote_identifier(column)} BETWEEN '{first}' AND '{last}'")
         return " AND ".join(conditions)
 
