@@ -106,7 +106,7 @@ class HighRiskTagger:
 def tag_core_tech(result: TableResult) -> TableResult:
     """국가핵심기술 분기의 고위험 태그 (규칙 기반, LLM 호출 없음).
 
-    민감 판정에서 매칭된 키워드 중 국가핵심기술 키워드(keyword_core_tech.txt)의 L1을 태그로 붙인다.
+    민감 판정에서 매칭된 키워드 중 국가핵심기술 키워드(keywords_core_tech.txt)의 L1을 태그로 붙인다.
     예) 매칭 키워드 HBM3E (L1=반도체) → 국가핵심기술_반도체
     일반 키워드(keywords.txt의 sys_cd="*")는 L1이 없어 태그를 만들지 않는다.
     태그가 하나도 안 붙으면(일반 키워드로만 민감) high_risk_tags가 빈 목록으로 남는다 → app.py가 LLM 태깅을 이어서 한다.

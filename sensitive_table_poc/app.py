@@ -3,7 +3,7 @@
 
 실행: python app.py
 - 입력: data/datalake_crawling_result_{스키마}.txt, data/keywords.txt
-        (국가핵심기술 탐지 O이면 data/keyword_core_tech.txt도 필요)
+        (국가핵심기술 탐지 O이면 data/keywords_core_tech.txt도 필요)
 - 출력: output/results.jsonl, output/result_MMDDHHMM.xlsx
 - 실행하면 브라우저에 로컬 UI(ui.py)가 열린다
 - LLM 연결 정보는 환경변수(LLM_PROVIDER, LLM_BASE_URL, LLM_MODEL, LLM_API_KEY)로 지정
@@ -27,7 +27,7 @@ from src.writer import ResultWriter, write_summary
 ROOT = Path(__file__).parent
 SCHEMAS = ["cim", "erp", "mmd", "pis", "scm", "hq1", "test"]   # 선택 가능한 스키마 (첫 번째가 기본값)
 KEYWORDS_FILE = ROOT / "data" / "keywords.txt"
-CORE_TECH_KEYWORDS_FILE = ROOT / "data" / "keyword_core_tech.txt"   # 국가핵심기술 탐지 O일 때만 사용
+CORE_TECH_KEYWORDS_FILE = ROOT / "data" / "keywords_core_tech.txt"   # 국가핵심기술 탐지 O일 때만 사용
 OUT_DIR = ROOT / "output"
 WORKERS = 4                     # 동시에 처리할 테이블 수
 
@@ -49,7 +49,7 @@ def load_run_keywords(core_tech: bool):
     """민감 판정에 쓸 키워드.
 
     - 국가핵심기술 탐지 X: keywords.txt 전체 (테이블 시스템별로 classifier가 다시 거른다)
-    - 국가핵심기술 탐지 O: keywords.txt 중 sys_cd가 "*"인 것 + keyword_core_tech.txt 전체
+    - 국가핵심기술 탐지 O: keywords.txt 중 sys_cd가 "*"인 것 + keywords_core_tech.txt 전체
     """
     keywords = load_keywords(KEYWORDS_FILE)
     if not core_tech:

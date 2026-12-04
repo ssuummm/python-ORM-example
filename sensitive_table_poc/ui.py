@@ -22,7 +22,7 @@ import pandas as pd
 
 import app
 from src.config import load_settings
-from src.loader import load_tables, read_txt
+from src.loader import count_tables, load_tables, read_txt
 from src.prompt import PROMPT_DIR
 
 KEYWORDS_FILE = app.KEYWORDS_FILE
@@ -35,8 +35,8 @@ TAG_COLORS = {"재무성과": "#d8434b", "영업기밀": "#e98b3a", "사업계�
               "기술노하우": "#7a5af0", "전략제품": "#1f9d6b"}
 EXTRA_TAG_COLORS = ["#0e7490", "#b45309", "#9d174d", "#4d7c0f", "#6d28d9", "#be123c", "#0369a1", "#a16207"]   # 국가핵심기술_{L1} 태그용
 # STEP 0 국가핵심기술 탐지 선택지: (화면 글자, 값). 글자의 첫 줄은 굵게, 둘째 줄은 설명으로 보인다
-CORE_TECH_CHOICES = [("O  탐지함\nHBM 제품을 담은 테이블만 골라 국가핵심기술 키워드로 판정합니다", "O"),
-                     ("X  탐지 안 함\n모든 테이블을 기존 방식(민감 판정 + 고위험 유형)으로 판정합니다", "X")]
+CORE_TECH_CHOICES = [("O  탐지함\n국가핵심기술에 해당하는 제품 정보가 포함된 테이블을 선별하여 민감 판정 및 고위험 유형 태깅을 진행합니다", "O"),
+                     ("X  탐지 안 함\n모든 테이블에 대해 민감 판정 및 고위험 유형 태깅을 진행합니다", "X")]
 
 # 화면 전체에서 쓰는 글꼴 하나 (표·로그·편집기 포함). 앞에서부터 설치된 글꼴을 쓴다.
 FONTS = ["Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", "sans-serif"]
@@ -233,7 +233,7 @@ class UILogHandler(logging.Handler):
 
 
 # =====================================================================
-# 1 키워드 관리 (일반 키워드 keywords.txt / 국가핵심기술 키워드 keyword_core_tech.txt)
+# 1 키워드 관리 (일반 키워드 keywords.txt / 국가핵심기술 키워드 keywords_core_tech.txt)
 #   - 두 파일은 열 구성만 다르고 편집 방식은 같다 → KeywordFile에 파일별 차이를 모아 두고 같은 함수로 처리
 #   - full : 편집 중인 전체 표 (No 열로 행을 구분)
 #   - orig : 마지막으로 저장된 표 (변경 여부 비교용)
@@ -652,18 +652,34 @@ def schema_choices():
     return out
 
 
+_TABLE_COUNTS: dict = {}     # (파일 경로, 수정 시각, 크기) → 테이블 수. 파일이 바뀌지 않으면 다시 읽지 않는다
+
+
+def table_count(path) -> int:
+    """크롤링 결과 파일의 테이블 수 (화면 표시용, 캐시).
+
+    설정을 바꾸거나 탭을 옮길 때마다 큰 크롤링 파일을 통째로 읽으면 화면이 느려지므로,
+    테이블 이름 열만 읽어 세고 파일이 바뀌기 전까지 그 값을 다시 쓴다.
+    """
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key not in _TABLE_COUNTS:
+        _TABLE_COUNTS[key] = count_tables(path)
+    return _TABLE_COUNTS[key]
+
+
 def schema_info(schema: str) -> str:
     """스키마 칩 위에 보이는 안내 문구."""
     p = app.tables_file(schema)
     if not p.exists():
         return f"{p.name} 파일이 없습니다"
-    return f"테이블 수: {len(load_tables(p))}개"
+    return f"테이블 수: {table_count(p)}개"
 
 
 def schema_label(schema: str) -> str:
     """요약 카드용: 'cim · 테이블 132개'"""
     p = app.tables_file(schema)
-    return f"{schema} · 테이블 {len(load_tables(p))}개" if p.exists() else f"{schema} · 파일 없음"
+    return f"{schema} · 테이블 {table_count(p)}개" if p.exists() else f"{schema} · 파일 없음"
 
 
 def core_tech_badge(core_tech: str | None) -> str:
@@ -676,7 +692,7 @@ def core_tech_badge(core_tech: str | None) -> str:
 
 def setting_rows(schema, model, effort, core_tech) -> str:
     """요약 카드의 '항목 · 값' 줄들 (STEP 0 설정 요약, STEP 3 실행 설정 공통)."""
-    keywords = {"O": "keywords.txt (sys_cd=*) + keyword_core_tech.txt", "X": "keywords.txt"}.get(core_tech, "-")
+    keywords = {"O": "keywords.txt (sys_cd=*) + keywords_core_tech.txt", "X": "keywords.txt"}.get(core_tech, "-")
     return (f"<div class='kv'>"
             f"<span class='k'>스키마</span><span class='v'>{html.escape(schema_label(schema))}</span>"
             f"<span class='k'>LLM 모델</span><span class='v'>{html.escape(model or '-')}</span>"

@@ -4,7 +4,7 @@
 
 - 키워드 파일(keywords.txt) 열: sys_cd, keyword, description, equivalent_terms, high_risk_tag,
                               source, source_detail, history
-- 국가핵심기술 키워드 파일(keyword_core_tech.txt) 열: L1, L2, L3, L4, L5_keyword, equivalent_terms,
+- 국가핵심기술 키워드 파일(keywords_core_tech.txt) 열: L1, L2, L3, L4, L5_keyword, equivalent_terms,
                               source, source_detail, history
 - 크롤링 결과 파일 열(한글): 시스템코드, 스키마, 테이블명(물리), 테이블한글명, 원천테이블, 잠금여부, 설명, 컬럼,
                       컬럼설명, 동치컬럼, 표준용어, 표준용어내용, 데이터타입, 샘플값, 샘플산출방법
@@ -83,7 +83,7 @@ CORE_TECH_LEVELS = ["l1", "l2", "l3", "l4"]   # 국가핵심기술 분류 열 (r
 
 
 def load_core_tech_keywords(path: str) -> list[Keyword]:
-    """keyword_core_tech.txt를 읽는다. (국가핵심기술 탐지 O 분기에서만 사용)
+    """keywords_core_tech.txt를 읽는다. (국가핵심기술 탐지 O 분기에서만 사용)
 
     열: L1, L2, L3, L4, L5_keyword, equivalent_terms, source, source_detail, history
     - 키워드 = L5_keyword, 분류 = [L1, L2, L3, L4] → LLM에는 키워드 · 분류 · 동치 표현을 보낸다
@@ -113,6 +113,27 @@ def load_core_tech_keywords(path: str) -> list[Keyword]:
             levels=[row[c] for c in CORE_TECH_LEVELS],
         ))
     return keywords
+
+
+def count_tables(path: str) -> int:
+    """크롤링 결과 파일의 테이블 수만 빠르게 센다. (UI 표시용)
+
+    load_tables()는 모든 열을 읽고 컬럼마다 객체를 만들어 큰 파일에서 느리다.
+    여기서는 스키마 · 테이블명 · 컬럼 열만 읽고, load_tables()와 같은 기준(테이블명·컬럼이 빈 행 제외)으로 센다.
+    """
+    wanted = {k: v for k, v in CRAWL_COLUMNS.items() if v in ("schema_name", "table_name", "column_name")}
+    usecols = lambda c: c.replace(" ", "").strip() in wanted              # noqa: E731
+    try:
+        df = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False, encoding="utf-8-sig", usecols=usecols)
+    except UnicodeDecodeError:
+        df = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False, encoding="cp949", usecols=usecols)
+    df = df.rename(columns=lambda c: wanted[c.replace(" ", "").strip()]).apply(lambda col: col.str.strip())
+    if not {"table_name", "column_name"} <= set(df.columns):
+        return 0
+    if "schema_name" not in df.columns:
+        df["schema_name"] = ""
+    df = df[(df["table_name"] != "") & (df["column_name"] != "")]
+    return int(df[["schema_name", "table_name"]].drop_duplicates().shape[0])
 
 
 def load_tables(path: str) -> list[TableMeta]:
