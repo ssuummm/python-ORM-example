@@ -8,7 +8,7 @@
 ```
 app.py                      실행 진입점 (python app.py → 로컬 UI) + 파이프라인 run()
 ui.py                       Gradio UI: 1 키워드 관리 · 2 프롬프트 편집 · 3 실행 · 결과
-crawling.py                 대표 값(샘플 값) 수집용 StarRocks SQL 생성
+crawling.py                 Data Lake 카탈로그 크롤러 (컬럼정보 + 대표 값, 주소는 .env의 LAKE_BASE_URL)
 src/
   config.py                 설정 (환경변수 + UI에서 고른 모델·추론 정도)
   models.py                 입력·LLM 출력·최종 결과 스키마 (pydantic)
