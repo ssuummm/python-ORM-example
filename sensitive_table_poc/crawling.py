@@ -1079,7 +1079,11 @@ class SampleValueCollector:
         sql = build_value_sql(table, columns, self.top_n, self.scan_limit, where)
         with self._lock:
             df = self.lakehouse.execute_pd(query=sql, catalog=self.catalog)
-        if df is None or len(df) == 0:
+        # ### modified: 2026.12.04 — SDK는 0행이면 빈 DataFrame, SQL 오류면 예외 대신 None을 돌려준다.
+        # None을 "값 없음"으로 넘기면 오류가 sample_error에 남지 않으므로 예외로 바꾼다.
+        if df is None:
+            raise RuntimeError("LakeHouse 조회 실패 (SDK가 None 반환)")
+        if len(df) == 0:
             return []
         return df.to_dict("records")
 

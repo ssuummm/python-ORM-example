@@ -75,7 +75,10 @@ def run_query(query: str) -> pd.DataFrame:
     if not hasattr(_thread_storage, "lakehouse"):
         from lakes.client import LakeHouse          # 사내 Data Lake SDK (O 분기에서만 필요)
         _thread_storage.lakehouse = LakeHouse()
-    return _thread_storage.lakehouse.execute_pd(query=query, catalog=CATALOG)
+    df = _thread_storage.lakehouse.execute_pd(query=query, catalog=CATALOG)
+    if df is None:      # SDK는 0행이면 빈 DataFrame, SQL 오류면 예외 대신 None을 돌려준다
+        raise RuntimeError("Data Lake 조회 실패 (SDK가 None 반환, 콘솔의 SDK 메시지 확인)")
+    return df
 
 
 def load_hbm_prod_ids() -> set[str]:
