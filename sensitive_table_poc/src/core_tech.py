@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -74,6 +75,9 @@ _thread_storage = threading.local()
 def run_query(query: str) -> pd.DataFrame:
     if not hasattr(_thread_storage, "lakehouse"):
         from lakes.client import LakeHouse          # 사내 Data Lake SDK (O 분기에서만 필요)
+        missing = [k for k in ("LAKEHOUSE_USER_ID", "LAKEHOUSE_TOKEN") if not os.getenv(k)]
+        if missing:                                 # 접속 직전에 확인해 원인을 바로 알 수 있게 한다
+            log.warning("LakeHouse 접속 정보가 비어 있음: %s (sensitive_table_poc/.env 확인)", ", ".join(missing))
         _thread_storage.lakehouse = LakeHouse()
     df = _thread_storage.lakehouse.execute_pd(query=query, catalog=CATALOG)
     if df is None:      # SDK는 0행이면 빈 DataFrame, SQL 오류면 예외 대신 None을 돌려준다

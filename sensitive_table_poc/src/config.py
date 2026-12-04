@@ -2,7 +2,7 @@
 
 값이 정해지는 순서 (뒤로 갈수록 우선):
   1) class Settings의 기본값
-  2) .env 파일 / 환경변수 (LLM_BASE_URL, LLM_API_KEY 등 연결 정보)
+  2) .env 파일 (LLM_BASE_URL, LLM_API_KEY 등 연결 정보. 같은 이름의 PC 환경변수보다 .env가 우선)
   3) UI에서 고른 값 (모델, 추론 정도)
 """
 from __future__ import annotations
@@ -57,7 +57,7 @@ ENV_VARS = {
 
 def load_settings(**overrides) -> Settings:
     """기본값(Settings) → .env·환경변수 → UI 선택값(overrides) 순서로 덮어쓴 설정을 돌려준다."""
-    load_dotenv(ENV_FILE)                              # .env를 읽는다 (이미 설정된 환경변수는 그대로 둔다)
+    load_dotenv(ENV_FILE, override=True)               # .env 값이 PC 환경변수보다 우선 (빈 환경변수가 .env를 가리지 않도록)
     missing = [name for name in REQUIRED_ENV if not (os.getenv(name) or "").strip()]
     if missing:
         raise ValueError(f"{ENV_FILE.name} 파일에 {', '.join(missing)} 값이 없습니다. "

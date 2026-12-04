@@ -39,7 +39,7 @@ copy .env.example .env      # macOS·Linux: cp .env.example .env  → 파일을 
 python app.py        # 브라우저에 UI가 열린다
 ```
 
-`.env` 항목 (같은 이름의 환경변수가 있으면 그 값이 우선, UI에서 고른 모델·추론 정도가 가장 우선)
+`.env` 항목 (같은 이름의 PC 환경변수보다 `.env` 값이 우선, UI에서 고른 모델·추론 정도가 가장 우선)
 
 | 항목 | 기본값 | 설명 |
 |---|---|---|
