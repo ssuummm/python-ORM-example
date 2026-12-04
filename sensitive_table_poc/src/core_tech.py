@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 # ── 설정 (필요하면 여기 값만 바꾼다) ──────────────────
 CATALOG = "lake_catalog"
 DETECT_WORKERS = 2               # 동시에 조회할 테이블 수. StarRocks 부하가 크면 1로 낮춘다
+PLANNER_TIMEOUT_MS = 30_000     # 실행 계획 제한 시간 (StarRocks 기본 3000ms). 파티션 메타정보가 많으면 계획 단계가 오래 걸린다
 PROD_ID_TEXT = "prod_id"         # 컬럼명에 이 글자가 들어가면 제품 ID 컬럼으로 본다 (대소문자 무시)
 
 # 국가핵심기술(HBM) 제품 ID 목록 (처음에 한 번만 조회)
@@ -102,7 +103,8 @@ def build_exists_query(table_id: str, columns: list[str], in_list: str, partitio
     col_list = ", ".join(f"`{c}`" for c in columns)
     match = " OR ".join(f"`{c}` IN ({in_list})" for c in columns)
     where = f"({match})" + (f" AND {partition_condition}" if partition_condition else "")
-    return f"SELECT {col_list} FROM {table_id} WHERE {where} LIMIT 1"
+    hint = f"/*+ SET_VAR(new_planner_optimize_timeout={PLANNER_TIMEOUT_MS}) */ "   # 이 쿼리만 제한 시간 연장
+    return f"SELECT {hint}{col_list} FROM {table_id} WHERE {where} LIMIT 1"
 
 
 def partition_conditions(table_id: str) -> list[str]:
@@ -153,14 +155,20 @@ def detect_table(table: TableMeta, prod_ids: set[str], in_list: str) -> DetectRe
             r.status, r.note = FAILED, f"{type(first_error).__name__}: {first_error}"[:300]
             return r
         r.note = f"파티션 {len(conditions)}개 구간(연도별)으로 조회"
-        try:
-            for cond in conditions:
+        failed_ranges = []
+        df = pd.DataFrame()
+        for cond in conditions:
+            try:
                 df = run_query(build_exists_query(table.table_id, r.prod_id_columns, in_list, cond))
-                if len(df):
-                    r.note += f" · 발견 구간: {cond}"
-                    break
-        except Exception as e:
-            r.status, r.note = FAILED, f"{type(e).__name__}: {e}"[:300]
+            except Exception as e:                   # 이 구간만 실패로 기록하고 다음 구간으로
+                failed_ranges.append(f"{cond} ({type(e).__name__})")
+                continue
+            if len(df):
+                r.note += f" · 발견 구간: {cond}"
+                break
+        if not len(df) and failed_ranges:            # 못 찾았는데 실패한 구간이 있으면 '조회 실패' (그 구간에 있었을 수 있음)
+            r.status = FAILED
+            r.note = (r.note + " · 실패 구간: " + ", ".join(failed_ranges))[:300]
             return r
     if len(df):
         r.status, r.found_prod_id = FOUND, first_hbm_id(df, prod_ids)
