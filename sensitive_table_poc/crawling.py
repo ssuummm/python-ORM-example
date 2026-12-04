@@ -87,6 +87,14 @@ def _log(message: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] {message}", flush=True)
 
 
+def _is_partition_error(message: str) -> bool:
+    """StarRocks 의 '파티션 컬럼이 where 절 조건에 들어가야 합니다' 오류인지.
+
+    ### added: 2026.12.04 — 이 오류가 나면 $PARTITIONS 로 파티션 범위를 찾아 WHERE 조건을 붙여 다시 조회한다.
+    """
+    return "파티션" in message and "where" in message.lower()
+
+
 def _is_permission_error(message: str) -> bool:
     """'권한이 없습니다' 또는 errCode 9100 이면 권한 없음으로 본다."""
     return "권한이 없습니다" in message or "9100" in message
@@ -1083,8 +1091,10 @@ class SampleValueCollector:
             try:
                 self._merge_rows(values, self._execute(table, chunk, where), chunk)
             except Exception as e:                                # noqa: BLE001
-                if len(chunk) == 1:
-                    errors[chunk[0]] = f"{type(e).__name__}: {str(e)[:200]}"
+                # 파티션 조건 오류는 테이블 전체에 해당하므로 컬럼 단위로 쪼개 재시도하지 않는다.
+                if len(chunk) == 1 or _is_partition_error(str(e)):
+                    for col in chunk:
+                        errors[col] = f"{type(e).__name__}: {str(e)[:200]}"
                     continue
                 for col in chunk:
                     try:
@@ -1121,10 +1131,60 @@ class SampleValueCollector:
             merged[val] = merged.get(val, 0) + cnt
         return list(merged.items())
 
+    # -- 파티션 테이블 -------------------------------------------------------
+    # ### added: 2026.12.04
+    def partition_condition(self, table: str) -> str:
+        """{카탈로그}.{스키마}.{테이블}$PARTITIONS 에서 파티션의 처음 값과 마지막 값을 찾아 WHERE 조건을 만든다.
+
+        partition_value 예: {"mt":"202108"} → `mt` BETWEEN '202108' AND '202611'
+        파티션 컬럼이 여러 개면 컬럼마다 조건을 만들어 AND 로 잇는다.
+        """
+        query = f"SELECT * FROM {self.catalog}.{table}$PARTITIONS ORDER BY partition_value"
+        with self._lock:
+            df = self.lakehouse.execute_pd(query=query, catalog=self.catalog)
+        if df is None or len(df) == 0 or "partition_value" not in df.columns:
+            raise ValueError("$PARTITIONS 에서 partition_value 를 찾지 못함")
+
+        values: dict[str, list[str]] = {}            # 파티션 컬럼 → 파티션 값 목록
+        for raw in df["partition_value"].dropna():
+            info = json.loads(raw) if isinstance(raw, str) else raw
+            for column, value in info.items():
+                if value is not None:
+                    values.setdefault(column, []).append(str(value))
+        if not values:
+            raise ValueError("partition_value 가 모두 비어 있음")
+
+        conditions = []
+        for column, vals in values.items():          # 처음 값 = 가장 작은 값, 마지막 값 = 가장 큰 값
+            order = (lambda v: int(v)) if all(v.isdigit() for v in vals) else str   # 숫자면 숫자 크기 순서로
+            first = min(vals, key=order).replace("'", "''")
+            last = max(vals, key=order).replace("'", "''")
+            conditions.append(f"{_quote_identifier(column)} BETWEEN '{first}' AND '{last}'")
+        return " AND ".join(conditions)
+
     # -- 공개 API -----------------------------------------------------------
     def collect(self, table: str, columns: list[str], where: str = "") -> dict[str, ColumnSample]:
-        """테이블 1건의 컬럼별 sample_value를 만든다. where: 행 조건(파티션 조건 등, 없으면 빈 값)"""
+        """테이블 1건의 컬럼별 sample_value를 만든다. where: 행 조건(파티션 조건 등, 없으면 빈 값)
+
+        ### modified: 2026.12.04 — 파티션 조건 오류가 난 컬럼은 $PARTITIONS 로 찾은
+        파티션 범위를 WHERE 조건으로 붙여 한 번 더 조회한다.
+        """
         distinct, errors = self.fetch_distinct_values(table, columns, where)
+        failed = [c for c in columns if _is_partition_error(errors.get(c, ""))]
+        if failed and not where:
+            try:
+                where = self.partition_condition(table)
+            except Exception as e:                                 # noqa: BLE001
+                reason = f"파티션 조건 생성 실패: {type(e).__name__}: {str(e)[:150]}"
+                _log(f"  ✗ {table}: {reason}")
+                errors.update({c: reason for c in failed})
+            else:
+                _log(f"  {table}: 파티션 조건 필요 → {where} 로 다시 조회 (컬럼 {len(failed)}개)")
+                retry_values, retry_errors = self.fetch_distinct_values(table, failed, where)
+                distinct.update(retry_values)
+                for col in failed:                                 # 재조회 결과로 오류를 바꾼다
+                    errors.pop(col, None)
+                errors.update(retry_errors)
         samples: dict[str, ColumnSample] = {}
         for col in columns:
             vals = distinct.get(col, [])

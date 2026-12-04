@@ -21,7 +21,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +28,7 @@ from pathlib import Path
 import pandas as pd
 
 from crawling import (DEFAULT_SAMPLE_SIZE, DEFAULT_SCAN_LIMIT, DEFAULT_TOP_N, SampleValueCollector,
-                      _clean_cell, _log, _quote_identifier, find_keywords_file, format_elapsed, load_keywords)
+                      _clean_cell, _log, find_keywords_file, format_elapsed, load_keywords)
 
 HERE = Path(__file__).resolve().parent
 OUTPUT_COLUMNS = ["schema_name", "table_name", "column_name", "partition_condition",
@@ -48,31 +47,6 @@ def read_table_list(path: Path, default_schema: str) -> list[tuple[str, str]]:
     return list(dict.fromkeys(tables))
 
 
-def partition_condition(collector: SampleValueCollector, full_name: str) -> str:
-    """$PARTITIONS에서 파티션의 처음 값과 마지막 값을 찾아 WHERE 조건을 만든다."""
-    df = collector.lakehouse.execute_pd(
-        query=f"SELECT * FROM {full_name}$PARTITIONS ORDER BY partition_value", catalog=collector.catalog)
-    if df is None or len(df) == 0 or "partition_value" not in df.columns:
-        raise ValueError("$PARTITIONS에서 partition_value를 찾지 못함")
-
-    values: dict[str, list[str]] = {}            # 파티션 컬럼 → 파티션 값 목록
-    for raw in df["partition_value"].dropna():
-        info = json.loads(raw) if isinstance(raw, str) else raw    # '{"mt":"202108"}' → {"mt": "202108"}
-        for column, value in info.items():
-            if value is not None:
-                values.setdefault(column, []).append(str(value))
-    if not values:
-        raise ValueError("partition_value가 모두 비어 있음")
-
-    conditions = []
-    for column, vals in values.items():          # 처음 값 = 가장 작은 값, 마지막 값 = 가장 큰 값
-        order = (lambda v: int(v)) if all(v.isdigit() for v in vals) else str   # 숫자면 숫자 크기 순서로
-        first, last = min(vals, key=order), max(vals, key=order)
-        first, last = first.replace("'", "''"), last.replace("'", "''")
-        conditions.append(f"{_quote_identifier(column)} BETWEEN '{first}' AND '{last}'")
-    return " AND ".join(conditions)
-
-
 def table_columns(collector: SampleValueCollector, full_name: str) -> list[str]:
     """DESCRIBE 결과의 첫 번째 열(Field) = 컬럼명."""
     df = collector.lakehouse.execute_pd(query=f"DESCRIBE {full_name}", catalog=collector.catalog)
@@ -86,7 +60,7 @@ def resample_table(collector: SampleValueCollector, schema: str, table: str) -> 
     full_name = f"{collector.catalog}.{schema}.{table}"
     base = {"schema_name": schema, "table_name": table}
     try:
-        condition = partition_condition(collector, full_name)
+        condition = collector.partition_condition(f"{schema}.{table}")   # crawling.py와 같은 방식
         columns = table_columns(collector, full_name)
     except Exception as e:                                              # noqa: BLE001
         return [{**base, "column_name": "", "partition_condition": "",
