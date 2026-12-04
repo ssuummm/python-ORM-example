@@ -16,6 +16,7 @@ class Keyword(BaseModel):
     description: str = ""
     equivalent_terms: list[str] = Field(default_factory=list)
     sys_cd: str = "*"                                  # "*"이면 모든 시스템에 적용
+    levels: list[str] = Field(default_factory=list)    # 국가핵심기술 키워드의 분류 [L1, L2, L3, L4] (일반 키워드는 빈 목록)
 
     @property
     def terms(self) -> list[str]:
@@ -123,12 +124,14 @@ class MatchedKeywordInfo(BaseModel):
     keyword_id: str
     keyword: str
     sys_cd: str
+    levels: list[str] = Field(default_factory=list)    # 국가핵심기술 키워드면 [L1, L2, L3, L4]
 
 
 class SensitiveFinding(BaseModel):
     type: Literal["column", "row_condition"]
     column_name: str
     row_condition: str | None = None
+    condition_columns: list[str] = Field(default_factory=list)   # row_condition 안에 쓰인 컬럼 (기준 컬럼 포함)
     matched_keywords: list[MatchedKeywordInfo] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
     reason: str = ""

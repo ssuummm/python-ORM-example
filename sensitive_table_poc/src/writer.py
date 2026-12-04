@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .core_tech import FAILED
 from .models import TableResult
 
 
@@ -45,37 +46,123 @@ SUMMARY_COLUMNS = ["table_id", "sys_cd", "decision", "decision_reason",
                    "confidence", "needs_review", "review_reason", "error"]
 
 
-def write_summary(out_dir: Path) -> Path:
-    """results.jsonl을 검토용 엑셀 파일(result_MMDDHHMM.xlsx)로 저장한다."""
+# 국가핵심기술 탐지 O 분기의 결과 엑셀 열 순서: 매칭 키워드 1개 = 1행, 키워드마다 L1~L4를 붙인다
+CORE_TECH_COLUMNS = ["table_id", "sys_cd", "decision", "decision_reason",
+                     "matched_keyword_id", "matched_keyword", "L1", "L2", "L3", "L4",
+                     "high_risk_tag", "high_risk_tag_reason",   # 국가핵심기술 키워드: 국가핵심기술_{L1} / 일반 키워드로만 민감: LLM 태그
+                     "sensitive_columns", "row_conditions",                    # 이 키워드로 민감 판정된 컬럼·행 조건
+                     "confidence", "needs_review", "review_reason", "error"]
+DETECT_SHEET = "국가핵심기술_탐지"
+DETECT_COLUMNS = ["table_id", "prod_id_columns", "status", "found_prod_id", "note"]
+ERROR_SHEET = "에러_로그"
+ERROR_COLUMNS = ["stage", "table_id", "error"]
+
+
+def read_results(out_dir: Path) -> list[dict]:
+    """results.jsonl을 읽는다. 같은 테이블이 여러 번 있으면 마지막 결과를 쓴다."""
     latest: dict[str, dict] = {}
     for line in (out_dir / "results.jsonl").read_text(encoding="utf-8").splitlines():
         if line.strip():
             r = json.loads(line)
             latest[r["table_id"]] = r          # 재처리 시 마지막 결과 우선
+    return list(latest.values())
 
+
+def finding_columns(findings: list[dict]) -> list[str]:
+    """민감 컬럼 + 행 조건의 기준 컬럼 + 행 조건 안에 쓰인 다른 컬럼 (중복 없이, 나온 순서대로)."""
+    names = []
+    for s in findings:
+        names.append(s.get("column_name"))
+        names.extend(s.get("condition_columns") or [])
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def summary_row(r: dict) -> dict:
+    """테이블 1건 = 1행 (기본 분기)."""
+    sd = r.get("sensitive_data", [])
+    tag_names, tag_reasons = format_tags(r)
+    sensitive_columns = finding_columns(sd)
+    return {
+        "table_id": r["table_id"],
+        "sys_cd": r["sys_cd"],
+        "decision": r["decision"],
+        "decision_reason": r.get("decision_reason", ""),
+        "sensitive_columns": " | ".join(sensitive_columns),
+        "row_conditions": " | ".join(s["row_condition"] or "" for s in sd if s["type"] == "row_condition"),
+        "matched_keywords": " | ".join(sorted({f'{m["keyword_id"]}:{m["keyword"]}' for s in sd for m in s["matched_keywords"]})),
+        "high_risk_tag": tag_names,                                         # tagger 결과
+        "high_risk_tag_reason": tag_reasons,
+        "confidence": r.get("confidence"),
+        "needs_review": r.get("needs_review"),
+        "review_reason": " | ".join(r.get("review_reason", [])),
+        "error": r.get("error") or "",
+    }
+
+
+def core_tech_rows(r: dict) -> list[dict]:
+    """매칭 키워드 1개 = 1행 (국가핵심기술 분기). 매칭 키워드가 없는 테이블은 키워드 칸이 빈 1행.
+
+    고위험 태그: 국가핵심기술 키워드 행은 국가핵심기술_{L1}.
+    국가핵심기술 키워드 없이 민감인 테이블은 LLM이 고른 태그(테이블 단위)를 일반 키워드 행에 적는다.
+    """
+    llm_tags, llm_reasons = ("", "")
+    if not any(m.get("levels") for s in r.get("sensitive_data", []) for m in s["matched_keywords"]):
+        llm_tags, llm_reasons = format_tags(r)
+    base = {"table_id": r["table_id"], "sys_cd": r["sys_cd"], "decision": r["decision"],
+            "decision_reason": r.get("decision_reason", ""), "confidence": r.get("confidence"),
+            "needs_review": r.get("needs_review"), "review_reason": " | ".join(r.get("review_reason", [])),
+            "error": r.get("error") or ""}
+    per_keyword: dict[str, dict] = {}          # keyword_id → 키워드 정보 + 이 키워드가 걸린 컬럼·행 조건
+    for s in r.get("sensitive_data", []):
+        for m in s["matched_keywords"]:
+            k = per_keyword.setdefault(m["keyword_id"], {"info": m, "columns": [], "conditions": []})
+            for name in finding_columns([s]):
+                if name not in k["columns"]:
+                    k["columns"].append(name)
+            if s["type"] == "row_condition" and s["row_condition"]:
+                k["conditions"].append(s["row_condition"])
+    if not per_keyword:
+        return [{**base, "high_risk_tag": llm_tags, "high_risk_tag_reason": llm_reasons}]
     rows = []
-    for r in latest.values():
-        sd = r.get("sensitive_data", [])
-        tag_names, tag_reasons = format_tags(r)
-        # 민감 컬럼 + 행 조건의 기준 컬럼 (중복 없이, 나온 순서대로)
-        sensitive_columns = list(dict.fromkeys(s["column_name"] for s in sd if s.get("column_name")))
-        rows.append({
-            "table_id": r["table_id"],
-            "sys_cd": r["sys_cd"],
-            "decision": r["decision"],
-            "decision_reason": r.get("decision_reason", ""),
-            "sensitive_columns": " | ".join(sensitive_columns),
-            "row_conditions": " | ".join(s["row_condition"] or "" for s in sd if s["type"] == "row_condition"),
-            "matched_keywords": " | ".join(sorted({f'{m["keyword_id"]}:{m["keyword"]}' for s in sd for m in s["matched_keywords"]})),
-            "high_risk_tag": tag_names,                                         # tagger 결과
-            "high_risk_tag_reason": tag_reasons,
-            "confidence": r.get("confidence"),
-            "needs_review": r.get("needs_review"),
-            "review_reason": " | ".join(r.get("review_reason", [])),
-            "error": r.get("error") or "",
-        })
+    for kid, k in sorted(per_keyword.items()):
+        levels = (k["info"].get("levels") or []) + [""] * 4
+        keyword = k["info"]["keyword"]
+        if levels[0]:                                   # 국가핵심기술 키워드
+            tag = f"국가핵심기술_{levels[0]}"
+            reason = f"{tag}: {keyword} ({' > '.join(v for v in levels[:4] if v)})"
+        else:                                           # 일반 키워드
+            tag, reason = llm_tags, llm_reasons
+        rows.append({**base,
+                     "matched_keyword_id": kid, "matched_keyword": keyword,
+                     "L1": levels[0], "L2": levels[1], "L3": levels[2], "L4": levels[3],
+                     "high_risk_tag": tag, "high_risk_tag_reason": reason,
+                     "sensitive_columns": " | ".join(k["columns"]),
+                     "row_conditions": " | ".join(k["conditions"])})
+    return rows
+
+
+def write_summary(out_dir: Path, core_tech: bool = False, detections: list[dict] | None = None) -> Path:
+    """results.jsonl을 검토용 엑셀 파일(result_MMDDHHMM.xlsx)로 저장한다.
+
+    core_tech : 국가핵심기술 탐지 O 분기면 True → 매칭 키워드 1개 = 1행, L1~L4 열 추가
+    detections: 국가핵심기술 탐지 결과(테이블별). 있으면 '국가핵심기술_탐지' 시트와
+                '에러_로그' 시트(탐지 조회 실패 + 민감 판정 에러)를 함께 저장
+    """
+    results = read_results(out_dir) if (out_dir / "results.jsonl").exists() else []
+    if core_tech:
+        df = pd.DataFrame([row for r in results for row in core_tech_rows(r)], columns=CORE_TECH_COLUMNS)
+    else:
+        df = pd.DataFrame([summary_row(r) for r in results], columns=SUMMARY_COLUMNS)
 
     timestamp = datetime.now().strftime("%m%d%H%M")   # 월·일·시·분, 예: 11181647
     path = out_dir / f"result_{timestamp}.xlsx"
-    pd.DataFrame(rows, columns=SUMMARY_COLUMNS).to_excel(path, index=False, sheet_name="result")
+    with pd.ExcelWriter(path, engine="openpyxl") as xw:
+        df.to_excel(xw, index=False, sheet_name="result")
+        if detections is not None:
+            pd.DataFrame(detections, columns=DETECT_COLUMNS).to_excel(xw, index=False, sheet_name=DETECT_SHEET)
+            errors = [{"stage": "국가핵심기술 탐지", "table_id": d["table_id"], "error": d["note"]}
+                      for d in detections if d["status"] == FAILED]
+            errors += [{"stage": "민감 판정", "table_id": r["table_id"], "error": r.get("error") or ""}
+                       for r in results if r["decision"] == "error"]
+            pd.DataFrame(errors, columns=ERROR_COLUMNS).to_excel(xw, index=False, sheet_name=ERROR_SHEET)
     return path

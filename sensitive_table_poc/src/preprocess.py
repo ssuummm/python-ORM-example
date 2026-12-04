@@ -139,7 +139,24 @@ def build_table_payload(table: TableMeta) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 3. 분할
+# 3. 값이 적재되지 않은 컬럼 제외
+# ---------------------------------------------------------------------------
+def drop_unloaded_columns(table: TableMeta) -> tuple[TableMeta, list[str]]:
+    """잠금여부가 N인데 대표 값(샘플값)이 하나도 없는 컬럼을 판단 대상에서 뺀다.
+
+    값이 없으면 실제 데이터가 적재되지 않은 컬럼이므로, 컬럼명만 보고 민감으로 잡히지 않도록
+    사전 매칭·LLM 입력·후처리 검증에서 모두 제외한다. (잠금여부 Y는 권한이 없어 값을 못 모은 것이라 그대로 둔다)
+    돌려주는 값: (남은 컬럼만 가진 테이블, 뺀 컬럼명 목록)
+    """
+    if table.locked:
+        return table, []
+    keep = [c for c in table.columns if c.sample_values]
+    dropped = [c.column_name for c in table.columns if not c.sample_values]
+    return table.model_copy(update={"columns": keep}), dropped
+
+
+# ---------------------------------------------------------------------------
+# 4. 분할
 # ---------------------------------------------------------------------------
 def chunk_table(table: TableMeta, max_cols: int) -> list[TableMeta]:
     if len(table.columns) <= max_cols:

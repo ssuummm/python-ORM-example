@@ -1,4 +1,4 @@
-"""로컬 실행용 Gradio UI: 1 키워드 관리 → 2 프롬프트 편집 → 3 실행 · 결과.
+"""로컬 실행용 Gradio UI: 0 분석 설정 → 1 키워드 관리 → 2 프롬프트 편집 → 3 실행 · 결과.
 
 python app.py 를 실행하면 브라우저에 http://127.0.0.1:7860 이 열린다.
 파이프라인 자체는 app.run()을 그대로 호출하고, 이 파일은 화면과 파일 저장만 맡는다.
@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import difflib
 import html
+import importlib.util
 import logging
 import shutil
 import threading
 import time
 from collections import Counter, deque
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 import gradio as gr
 import pandas as pd
@@ -30,6 +33,10 @@ REASONING_EFFORTS = ["low", "medium", "high", "xhigh"]
 DEFAULT_EFFORT = "high"
 TAG_COLORS = {"재무성과": "#d8434b", "영업기밀": "#e98b3a", "사업계획": "#2f5bea",
               "기술노하우": "#7a5af0", "전략제품": "#1f9d6b"}
+EXTRA_TAG_COLORS = ["#0e7490", "#b45309", "#9d174d", "#4d7c0f", "#6d28d9", "#be123c", "#0369a1", "#a16207"]   # 국가핵심기술_{L1} 태그용
+# STEP 0 국가핵심기술 탐지 선택지: (화면 글자, 값). 글자의 첫 줄은 굵게, 둘째 줄은 설명으로 보인다
+CORE_TECH_CHOICES = [("O  탐지함\nHBM 제품을 담은 테이블만 골라 국가핵심기술 키워드로 판정합니다", "O"),
+                     ("X  탐지 안 함\n모든 테이블을 기존 방식(민감 판정 + 고위험 유형)으로 판정합니다", "X")]
 
 # 화면 전체에서 쓰는 글꼴 하나 (표·로그·편집기 포함). 앞에서부터 설치된 글꼴을 쓴다.
 FONTS = ["Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", "sans-serif"]
@@ -40,7 +47,7 @@ CSS = """
 /* 글꼴 통일: Gradio 기본 글꼴(IBM Plex 등)·고정폭 글꼴 대신 FONTS 하나만 쓴다 */
 .gradio-container, .gradio-container *:not(svg):not(path), .cm-editor, .cm-content{font-family:__FONT__!important}
 /* 상단 탭 = 진행 단계 */
-/* 상단 단계 표시: 화면 너비를 3등분한 STEP 1 → 2 → 3 */
+/* 상단 단계 표시: 화면 너비를 4등분한 STEP 0 → 1 → 2 → 3 */
 #steps > .tab-wrapper{border-bottom:none!important;height:auto!important;margin:4px 0 18px;padding:0}
 #steps > .tab-wrapper > [role=tablist]{display:flex;gap:14px;width:100%;height:auto}
 #steps > .tab-wrapper [role=tab]{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;height:auto!important;
@@ -48,6 +55,7 @@ CSS = """
   border-radius:0!important;background:transparent!important;color:#8a93a5!important;font-size:15px;font-weight:700;text-align:left}
 #steps > .tab-wrapper [role=tab]::before{font-size:11px;font-weight:700;letter-spacing:.06em;color:#a3abb9}
 #steps > .tab-wrapper [role=tab]::after{display:none!important}
+#steps > .tab-wrapper [role=tab][data-tab-id=setup]::before{content:"STEP 0"}
 #steps > .tab-wrapper [role=tab][data-tab-id=keyword]::before{content:"STEP 1"}
 #steps > .tab-wrapper [role=tab][data-tab-id=prompt]::before{content:"STEP 2"}
 #steps > .tab-wrapper [role=tab][data-tab-id=run]::before{content:"STEP 3"}
@@ -106,11 +114,37 @@ button.secondary:hover{background:#f3f5fa!important}
 [role=gridcell], [role=gridcell] *, th, th *{font-size:13px!important}
 th{background:#f7f8fb!important;color:#4b5565!important}
 /* 키워드 표: '행 추가'를 표 머리줄(복사·확대 아이콘 왼쪽)에 겹쳐 둔다 */
-#kw-tablebar{justify-content:flex-end;margin-bottom:-44px;padding-right:72px;position:relative;z-index:5;
+.kw-tablebar{justify-content:flex-end;margin-bottom:-44px;padding-right:72px;position:relative;z-index:5;
   background:transparent!important;border:none!important;pointer-events:none}
-#kw-tablebar button{pointer-events:auto}
+.kw-tablebar button{pointer-events:auto}
 .section-title{font-size:20px;font-weight:800;color:#1b2333;padding:4px 2px}
 #close-detail{align-self:flex-end}
+/* STEP 0: 설정 카드 */
+.setcard{background:#fff;border:1px solid #e3e7ef;border-radius:12px;padding:18px 20px!important}
+.sethead{font-size:15px;font-weight:800;color:#1b2333;margin-bottom:2px}
+.sethead .n{display:inline-block;width:20px;height:20px;border-radius:50%;background:#eef0ff;color:#4338ca;
+  font-size:12px;text-align:center;line-height:20px;margin-right:6px}
+.setsub{color:#8a93a5;font-size:12px;margin-bottom:10px}
+/* STEP 0: 국가핵심기술 O/X 선택 카드 (gr.Radio에 CSS만 입힌 것) */
+.choice .wrap{display:grid!important;grid-template-columns:1fr 1fr;gap:12px!important}
+.choice label{align-items:flex-start!important;padding:14px 16px!important;border:1.5px solid #dfe3ea!important;
+  border-radius:10px!important;background:#fff!important;box-shadow:none!important;min-height:74px}
+.choice label span{white-space:pre-line;font-size:12.5px!important;color:#6b7486;line-height:1.55!important}
+.choice label span::first-line{font-size:15px;font-weight:800;color:#1b2333}
+.choice label.selected{border-color:#4f46e5!important;background:#f5f5ff!important}
+/* STEP 0 설정 요약 · STEP 3 실행 설정 카드 */
+.summary, .runcfg{background:#fff;border:1px solid #e3e7ef;border-radius:12px;padding:18px 20px}
+.runcfg{padding:14px 16px}
+.summary h4, .runcfg h4{margin:0 0 12px;font-size:15px}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:9px 10px;font-size:13px}
+.kv .k{color:#8a93a5}
+.kv .v{color:#1b2333;font-weight:600}
+.flow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.flow span.s{background:#f1f3f8;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:700;color:#4b5565}
+.flow span.s.on{background:#eef0ff;color:#4338ca}
+.flow i{color:#a3abb9;font-style:normal}
+.otag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11.5px;font-weight:800}
+.otag.o{background:#eef0ff;color:#4338ca}.otag.x{background:#eef0f3;color:#6b7280}.otag.none{background:#fdf3e1;color:#c98111}
 /* 실행 로그 */
 #log textarea{font-size:12px!important;line-height:1.6!important;background:#fafbfd!important}
 """
@@ -164,17 +198,29 @@ class RunState:
         self.result_path = None
         self.table_info = {}          # table_id → TableMeta (한글명 · 원천 · 잠금여부, 화면 표시용)
         self.stop_event = threading.Event()
+        self.core_tech = False
+        self.stage_started = 0.0
 
-    def reset(self, total: int):
+    def reset(self, total: int, core_tech: bool = False):
         self.__init__()
-        self.running, self.total, self.started, self.stage = True, total, time.time(), "판정"
+        self.core_tech = core_tech               # 국가핵심기술 탐지 O이면 True (진행 단계에 '탐지'가 추가됨)
+        self.running, self.total, self.started, self.stage = True, total, time.time(), "준비"
+        self.stage_started = self.started
 
-    def add(self, result):                     # app.run()이 테이블 1건마다 호출
+    def set_stage(self, name: str, total: int):    # app.run()이 단계가 바뀔 때 호출
+        if name in ("국가핵심기술 탐지", "판정"):    # 테이블 수를 세는 단계는 진행 수를 0부터 다시 센다
+            self.total, self.stage_started = total, time.time()
+            self.counts["done"] = 0
+        self.stage = name
+
+    def add_detect(self, detection):           # 국가핵심기술 탐지가 테이블 1건 끝날 때마다 호출
+        self.counts["done"] += 1
+        self.counts["core_tech"] += detection.found
+
+    def add(self, result):                     # 민감 판정이 테이블 1건 끝날 때마다 호출
         self.counts["done"] += 1
         self.counts[result.decision] += 1
         self.counts["needs_review"] += result.needs_review
-        if self.counts["done"] == self.total:
-            self.stage = "엑셀 저장"
 
 
 STATE = RunState()
@@ -187,35 +233,67 @@ class UILogHandler(logging.Handler):
 
 
 # =====================================================================
-# 1 키워드 관리
-#   - kw_full : 편집 중인 전체 표 (No 열로 행을 구분)
-#   - kw_orig : 마지막으로 저장된 표 (변경 여부 비교용)
-#   - 화면 표 : kw_full을 시스템·검색어로 거른 것. 편집하면 No 기준으로 kw_full에 합친다
+# 1 키워드 관리 (일반 키워드 keywords.txt / 국가핵심기술 키워드 keyword_core_tech.txt)
+#   - 두 파일은 열 구성만 다르고 편집 방식은 같다 → KeywordFile에 파일별 차이를 모아 두고 같은 함수로 처리
+#   - full : 편집 중인 전체 표 (No 열로 행을 구분)
+#   - orig : 마지막으로 저장된 표 (변경 여부 비교용)
+#   - 화면 표 : full을 분류 버튼·검색어로 거른 것. 편집하면 No 기준으로 full에 합친다
 # =====================================================================
-KW_COLS = ["sys_cd", "keyword", "description", "equivalent_terms", "high_risk_tag", "source", "source_detail", "history"]
+@dataclass(frozen=True)
+class KeywordFile:
+    name: str                 # 화면에 보일 이름
+    path: object              # 파일 경로
+    cols: tuple               # 파일의 열 (저장 순서)
+    keyword_col: str          # 키워드 열
+    group_col: str            # 분류 버튼으로 거를 열
+    group_label: str          # 분류 버튼 제목
+    required: tuple           # 비어 있으면 저장할 수 없는 열
+    unique: tuple             # 이 열 조합이 같은 행이 2개 이상이면 중복 (history '삭제' 제외)
+    widths: tuple             # 표 열 폭 (No 포함, 합 100%)
+
+
+GENERAL_KW = KeywordFile(
+    name="일반 키워드", path=KEYWORDS_FILE,
+    cols=("sys_cd", "keyword", "description", "equivalent_terms", "high_risk_tag", "source", "source_detail", "history"),
+    keyword_col="keyword", group_col="sys_cd", group_label="시스템 (sys_cd)",
+    required=("sys_cd", "keyword"), unique=("sys_cd", "keyword"),
+    widths=("5%", "8%", "11%", "24%", "18%", "9%", "9%", "9%", "7%"))
+CORE_KW = KeywordFile(
+    name="국가핵심기술 키워드", path=app.CORE_TECH_KEYWORDS_FILE,
+    cols=("L1", "L2", "L3", "L4", "L5_keyword", "equivalent_terms", "source", "source_detail", "history"),
+    keyword_col="L5_keyword", group_col="L1", group_label="분류 (L1)",
+    required=("L1", "L5_keyword"), unique=("L1", "L2", "L3", "L4", "L5_keyword"),
+    widths=("5%", "9%", "9%", "9%", "9%", "14%", "19%", "9%", "10%", "7%"))
 ROW_COLORS = {"신규": "#e6f6ef", "수정": "#fdf3e1"}
 
 
-def read_keywords() -> pd.DataFrame:
-    df = read_txt(KEYWORDS_FILE).fillna("").astype(str)
-    for c in KW_COLS:
+def read_keywords(kf: KeywordFile) -> pd.DataFrame:
+    """키워드 파일을 화면용 표로 읽는다. 파일이 없으면 빈 표 (저장하면 새로 만들어진다)."""
+    cols = list(kf.cols)
+    if Path(kf.path).exists():
+        df = read_txt(kf.path).fillna("").astype(str)
+        df = df.rename(columns={c.lower(): c for c in cols})   # read_txt가 소문자로 바꾼 열 이름(l1 → L1)을 되돌린다
+    else:
+        df = pd.DataFrame(columns=cols)
+    for c in cols:
         if c not in df:
             df[c] = ""
-    df = df[KW_COLS]
+    df = df[cols]
     df.insert(0, "No", [str(i) for i in range(1, len(df) + 1)])
     return df
 
 
-def clean(df: pd.DataFrame) -> pd.DataFrame:
+def clean(kf: KeywordFile, df: pd.DataFrame) -> pd.DataFrame:
     """앞뒤 공백 제거 + 완전히 빈 행(행 추가 후 비워 둔 행)은 버린다."""
-    df = df[KW_COLS].fillna("").astype(str).apply(lambda col: col.str.strip())
+    df = df[list(kf.cols)].fillna("").astype(str).apply(lambda col: col.str.strip())
     return df[(df != "").any(axis=1)]
 
 
-def change_status(full: pd.DataFrame, orig: pd.DataFrame) -> pd.Series:
+def change_status(kf: KeywordFile, full: pd.DataFrame, orig: pd.DataFrame) -> pd.Series:
     """행마다 신규 / 수정 / 유지."""
-    o = orig.set_index("No")[KW_COLS]
-    f = full.set_index("No")[KW_COLS]
+    cols = list(kf.cols)
+    o = orig.set_index("No")[cols]
+    f = full.set_index("No")[cols]
     is_new = ~f.index.isin(o.index)
     common = f[~is_new]
     changed = (common != o.loc[common.index]).any(axis=1)
@@ -225,36 +303,43 @@ def change_status(full: pd.DataFrame, orig: pd.DataFrame) -> pd.Series:
     return status.values
 
 
-def find_problems(full: pd.DataFrame) -> pd.DataFrame:
+def active_rows(kf: KeywordFile, full: pd.DataFrame) -> pd.DataFrame:
+    """판정에 쓰이는 행: history가 '삭제'가 아니고 키워드가 있는 행."""
+    return full[(full["history"] != "삭제") & (full[kf.keyword_col].str.strip() != "")]
+
+
+def find_problems(kf: KeywordFile, full: pd.DataFrame) -> pd.DataFrame:
     """저장을 막는 문제를 칸 단위로 찾는다. (No, 열, 사유) 표를 돌려준다."""
+    cols = list(kf.cols)
     df = full.copy()
-    df[KW_COLS] = df[KW_COLS].apply(lambda col: col.str.strip())
-    filled = df[(df[KW_COLS] != "").any(axis=1)]              # 완전히 빈 행은 저장 시 버리므로 제외
+    df[cols] = df[cols].apply(lambda col: col.str.strip())
+    filled = df[(df[cols] != "").any(axis=1)]                 # 완전히 빈 행은 저장 시 버리므로 제외
     rows = []
-    for col in ("sys_cd", "keyword"):
+    for col in kf.required:
         for no in filled.loc[filled[col] == "", "No"]:
             rows.append((no, col, f"{col} 비어 있음"))
-    active = filled[(filled["history"] != "삭제") & (filled["keyword"] != "")]
-    dup = active[active.duplicated(["sys_cd", "keyword"], keep=False)]
-    for no, sys_cd, kw in dup[["No", "sys_cd", "keyword"]].itertuples(index=False):
-        rows.append((no, "keyword", f"{sys_cd}에 '{kw}' 중복"))
+    active = filled[(filled["history"] != "삭제") & (filled[kf.keyword_col] != "")]
+    dup = active[active.duplicated(list(kf.unique), keep=False)]
+    for row in dup.to_dict("records"):
+        rows.append((row["No"], kf.keyword_col, f"'{row[kf.keyword_col]}' 중복 ({' · '.join(kf.unique[:-1])} 같음)"))
     return pd.DataFrame(rows, columns=["No", "col", "msg"])
 
 
-def kw_view(full, orig, sys_sel, query):
+def kw_view(kf: KeywordFile, full, orig, group_sel, query):
     """화면에 보여 줄 표(색 포함). 신규 행은 검색어와 무관하게 항상 보여 준다.
     변경 상태(신규/수정/유지)는 표에 열로 넣지 않고 행 색으로만 보여 준다."""
+    cols = list(kf.cols)
     df = full.copy()
-    status = pd.Series(change_status(full, orig), index=df.index)
-    if sys_sel and sys_sel != "전체":
-        df = df[(df["sys_cd"] == sys_sel) | (status == "신규")]
+    status = pd.Series(change_status(kf, full, orig), index=df.index)
+    if group_sel and group_sel != "전체":
+        df = df[(df[kf.group_col] == group_sel) | (status == "신규")]
     if query:
-        hit = df[KW_COLS].apply(lambda col: col.str.contains(query, case=False, regex=False)).any(axis=1)
+        hit = df[cols].apply(lambda col: col.str.contains(query, case=False, regex=False)).any(axis=1)
         df = df[hit | (status[df.index] == "신규")]
     status = dict(zip(df["No"], status[df.index]))          # No → 변경 상태 (행 색칠용)
     df = df.reset_index(drop=True)
 
-    problems = find_problems(full)
+    problems = find_problems(kf, full)
     bad = problems.groupby(["No", "col"]).size().index     # 문제 있는 (No, 열) 목록
 
     def paint(row):
@@ -267,26 +352,30 @@ def kw_view(full, orig, sys_sel, query):
     return df.style.apply(paint, axis=1)
 
 
-def kw_summary(full, orig):
-    """요약 카드(시스템 / 적용 중 키워드 / 유사어 포함 매칭 단어 / 저장 안 된 변경) + 하단 바 문구 + 문제 목록."""
-    active = full[(full["history"] != "삭제") & (full["keyword"].str.strip() != "")]
+def group_name(kf: KeywordFile, value: str) -> str:
+    return "공통(*)" if kf.group_col == "sys_cd" and value == "*" else value
+
+
+def kw_summary(kf: KeywordFile, full, orig):
+    """요약 카드(분류 / 적용 중 키워드 / 유사어 포함 매칭 단어 / 저장 안 된 변경) + 하단 바 문구 + 문제 목록."""
+    active = active_rows(kf, full)
     terms = active["equivalent_terms"].str.split("|").explode().str.strip()
     words = len(active) + int((terms != "").sum())
-    systems = sorted(active["sys_cd"].unique())
-    status = Counter(change_status(full, orig))
+    groups = sorted(g for g in active[kf.group_col].unique() if g)
+    status = Counter(change_status(kf, full, orig))
     removed = len(set(orig["No"]) - set(full["No"]))
     n_change = status["신규"] + status["수정"] + removed
-    sys_names = " · ".join("공통(*)" if s == "*" else s for s in systems[:5]) + (" …" if len(systems) > 5 else "")
+    names = " · ".join(group_name(kf, g) for g in groups[:5]) + (" …" if len(groups) > 5 else "")
     cards = cards_html([
-        ("시스템 (sys_cd)", len(systems), sys_names, False),
+        (kf.group_label, len(groups), names, False),
         ("적용 중 키워드", len(active), "history가 '삭제'인 행 제외", False),
-        ("유사어 포함 매칭 단어", words, "keyword + equivalent_terms", False),
+        ("유사어 포함 매칭 단어", words, f"{kf.keyword_col} + equivalent_terms", False),
         ("저장 안 된 변경", n_change, f"신규 {status['신규']} · 수정 {status['수정']}", n_change > 0),
     ])
     bar = (f"<span class='badge' style='background:#fdf3e1;color:#c98111'>변경 {n_change}건</span> "
            f"신규 {status['신규']} · 수정 {status['수정']} — 저장하면 이전 파일은 data/backup/에 보관됩니다"
            if n_change else "<span class='muted'>저장 안 된 변경 없음</span>")
-    problems = find_problems(full)
+    problems = find_problems(kf, full)
     msg = ""
     if len(problems):
         msg = "⚠ **저장 전에 고쳐야 할 칸 " + str(len(problems)) + "개** (빨간 칸): " + \
@@ -294,70 +383,97 @@ def kw_summary(full, orig):
     return cards, bar, msg
 
 
-def sys_choices(full):
-    """시스템 선택 버튼: '전체 (128)', '공통(*) (41)', 'GSCM (23)' …"""
-    active = full[(full["history"] != "삭제") & (full["keyword"].str.strip() != "")]
-    counts = active["sys_cd"].value_counts()
+def group_choices(kf: KeywordFile, full):
+    """분류 선택 버튼: '전체 (128)', '공통(*) (41)', 'GSCM (23)' …"""
+    active = active_rows(kf, full)
+    counts = active[kf.group_col].value_counts()
     return [(f"전체 ({len(active)})", "전체")] + [
-        (f"{'공통(*)' if s == '*' else s} ({n})", s) for s, n in sorted(counts.items()) if s]
+        (f"{group_name(kf, g)} ({n})", g) for g, n in sorted(counts.items()) if g]
 
 
-def kw_refresh(full, orig, sys_sel, query):
-    """표·요약·시스템 버튼을 한 번에 다시 그린다."""
-    cards, bar, msg = kw_summary(full, orig)
-    values = [v for _, v in sys_choices(full)]
-    sel = sys_sel if sys_sel in values else "전체"
-    return (full, kw_view(full, orig, sel, query), cards, bar, msg,
-            gr.Radio(choices=sys_choices(full), value=sel))
+def keyword_editor(kf: KeywordFile, tabs) -> dict:
+    """키워드 파일 1개의 편집 화면(요약 카드 · 검색 · 분류 버튼 · 표 · 하단 작업 바)과 이벤트를 만든다."""
+    first = read_keywords(kf)
+    full, orig = gr.State(first), gr.State(first)
+    c0, b0, m0 = kw_summary(kf, first, first)
+    cards = gr.HTML(c0)
+    hint = "키워드 · 설명 · 유사어" if kf.group_col == "sys_cd" else "키워드 · 분류(L1~L4) · 유사어"
+    query = gr.Textbox(placeholder=f"🔍 {hint} 검색", show_label=False, container=False)
+    group = gr.Radio(group_choices(kf, first), value="전체", label=kf.group_label, elem_classes="chips")
+    msg = gr.Markdown(m0)
+    with gr.Row(elem_classes="kw-tablebar"):          # 표 머리줄의 복사·확대 아이콘 왼쪽에 겹쳐 놓는다
+        add_btn = gr.Button("＋ 행 추가", size="sm", scale=0, min_width=90)
+    table = gr.Dataframe(value=kw_view(kf, first, first, "전체", ""), interactive=True, wrap=True,
+                         static_columns=[0], max_height=520, column_widths=list(kf.widths),   # 합 100% → 화면 너비에 맞춰 늘어남
+                         label="셀을 눌러 편집 · 초록 = 신규, 노랑 = 수정, 회색 = history '삭제', 빨강 = 저장 전에 고칠 칸")
+    with gr.Row(elem_classes="actionbar"):
+        bar = gr.HTML(b0)
+        revert_btn = gr.Button("↺ 원본으로 되돌리기", size="sm", scale=0, min_width=150)
+        save_btn = gr.Button("💾 저장", size="sm", scale=0, min_width=80)
+        next_btn = gr.Button("다음: 프롬프트 편집 →", variant="primary", size="sm", scale=0, min_width=160)
 
+    def refresh(f, o, sel, q):
+        """표·요약·분류 버튼을 한 번에 다시 그린다."""
+        c, b, m = kw_summary(kf, f, o)
+        values = [v for _, v in group_choices(kf, f)]
+        sel = sel if sel in values else "전체"
+        return f, kw_view(kf, f, o, sel, q), c, b, m, gr.Radio(choices=group_choices(kf, f), value=sel)
 
-def kw_on_edit(edited: pd.DataFrame, full, orig, sys_sel, query):
-    """화면 표를 고치면 No 기준으로 전체 표에 반영한다."""
-    edited = edited.fillna("").astype(str)
-    merged = full.set_index("No")
-    merged.update(edited.set_index("No")[KW_COLS])
-    return kw_refresh(merged.reset_index(), orig, sys_sel, query)
+    def on_edit(edited: pd.DataFrame, f, o, sel, q):
+        """화면 표를 고치면 No 기준으로 전체 표에 반영한다."""
+        edited = edited.fillna("").astype(str)
+        merged = f.set_index("No")
+        merged.update(edited.set_index("No")[list(kf.cols)])
+        return refresh(merged.reset_index(), o, sel, q)
 
+    def add_row(f, o, sel, q):
+        new_no = str(int(f["No"].astype(int).max() if len(f) else 0) + 1)
+        row = {c: "" for c in kf.cols} | {"No": new_no, kf.group_col: "" if sel == "전체" else sel}
+        f = pd.concat([f, pd.DataFrame([row])], ignore_index=True)
+        gr.Info(f"No {new_no} 행을 추가했습니다. 표 아래쪽(초록색 행)에서 입력하세요.")
+        return refresh(f, o, sel, q)
 
-def kw_add_row(full, orig, sys_sel, query):
-    new_no = str(int(full["No"].astype(int).max() if len(full) else 0) + 1)
-    row = {c: "" for c in KW_COLS} | {"No": new_no, "sys_cd": "" if sys_sel == "전체" else sys_sel}
-    full = pd.concat([full, pd.DataFrame([row])], ignore_index=True)
-    gr.Info(f"No {new_no} 행을 추가했습니다. 표 아래쪽(초록색 행)에서 입력하세요.")
-    return kw_refresh(full, orig, sys_sel, query)
+    def save(f, o, sel, q):
+        if STATE.running:
+            raise gr.Error("실행 중에는 저장할 수 없습니다. 실행이 끝난 뒤 저장해 주세요.")
+        problems = find_problems(kf, f)
+        if len(problems):
+            raise gr.Error(f"빨간 칸 {len(problems)}개를 먼저 고쳐 주세요.")
+        df = clean(kf, f)
+        bad_sep = df[df["equivalent_terms"].str.contains(r"[/,]")]
+        if len(bad_sep):
+            gr.Warning("equivalent_terms에 '/' 또는 ','가 있습니다. 여러 표현은 '|'로 구분해야 합니다: "
+                       + ", ".join(bad_sep[kf.keyword_col].head(5)))
+        if df.reset_index(drop=True).equals(clean(kf, read_keywords(kf)).reset_index(drop=True)):
+            gr.Info("변경된 내용이 없어 저장하지 않았습니다.")
+            return refresh(f, o, sel, q) + (o,)
+        if Path(kf.path).exists():
+            backup(kf.path)
+        df.to_csv(kf.path, sep="\t", index=False, encoding="utf-8-sig")
+        gr.Info(f"{Path(kf.path).name} 저장 완료 ({len(df)}행, 이전 파일은 data/backup/에 보관)")
+        saved = read_keywords(kf)
+        return refresh(saved, saved, sel, q) + (saved,)
 
+    def revert(sel, q):
+        saved = read_keywords(kf)
+        return refresh(saved, saved, sel, q) + (saved,)
 
-def kw_save(full, orig, sys_sel, query):
-    if STATE.running:
-        raise gr.Error("실행 중에는 저장할 수 없습니다. 실행이 끝난 뒤 저장해 주세요.")
-    problems = find_problems(full)
-    if len(problems):
-        raise gr.Error(f"빨간 칸 {len(problems)}개를 먼저 고쳐 주세요.")
-    df = clean(full)
-    bad_sep = df[df["equivalent_terms"].str.contains(r"[/,]")]
-    if len(bad_sep):
-        gr.Warning("equivalent_terms에 '/' 또는 ','가 있습니다. 여러 표현은 '|'로 구분해야 합니다: "
-                   + ", ".join(bad_sep["keyword"].head(5)))
-    if df.reset_index(drop=True).equals(clean(read_keywords()).reset_index(drop=True)):
-        gr.Info("변경된 내용이 없어 저장하지 않았습니다.")
-        return kw_refresh(full, orig, sys_sel, query) + (orig,)
-    backup(KEYWORDS_FILE)
-    df.to_csv(KEYWORDS_FILE, sep="\t", index=False, encoding="utf-8-sig")
-    gr.Info(f"keywords.txt 저장 완료 ({len(df)}행, 이전 파일은 data/backup/에 보관)")
-    saved = read_keywords()
-    return kw_refresh(saved, saved, sys_sel, query) + (saved,)
+    def to_prompt(f, o):
+        n = sum(st != "유지" for st in change_status(kf, f, o)) + len(set(o["No"]) - set(f["No"]))
+        if n:
+            gr.Warning(f"{kf.name}에 저장하지 않은 변경 {n}건이 있습니다. 저장해야 실행에 반영됩니다.")
+        return gr.Tabs(selected="prompt")
 
-
-def kw_revert(sys_sel, query):
-    saved = read_keywords()
-    return kw_refresh(saved, saved, sys_sel, query) + (saved,)
-
-
-def kw_next(full, orig):
-    n = sum(s != "유지" for s in change_status(full, orig)) + len(set(orig["No"]) - set(full["No"]))
-    if n:
-        gr.Warning(f"저장하지 않은 변경 {n}건이 있습니다. 저장해야 실행에 반영됩니다.")
-    return gr.Tabs(selected="prompt")
+    outs = [full, table, cards, bar, msg, group]
+    table.input(on_edit, [table, full, orig, group, query], outs, trigger_mode="always_last")
+    group.change(refresh, [full, orig, group, query], outs)
+    query.submit(refresh, [full, orig, group, query], outs)
+    query.change(refresh, [full, orig, group, query], outs)
+    add_btn.click(add_row, [full, orig, group, query], outs)
+    save_btn.click(save, [full, orig, group, query], outs + [orig])
+    revert_btn.click(revert, [group, query], outs + [orig])
+    next_btn.click(to_prompt, [full, orig], tabs)
+    return {"group": group}
 
 
 # =====================================================================
@@ -525,7 +641,8 @@ def prompt_editor(key: str, text_state: gr.State):
 
 
 # =====================================================================
-# 3 실행 · 결과
+# 0 분석 설정 (스키마 · LLM 모델 · 추론 정도 · 국가핵심기술 탐지 O/X)
+#   여기서 고른 값은 STEP 3의 실행 버튼이 그대로 읽어 간다
 # =====================================================================
 def schema_choices():
     out = []
@@ -543,27 +660,122 @@ def schema_info(schema: str) -> str:
     return f"테이블 수: {len(load_tables(p))}개"
 
 
+def schema_label(schema: str) -> str:
+    """요약 카드용: 'cim · 테이블 132개'"""
+    p = app.tables_file(schema)
+    return f"{schema} · 테이블 {len(load_tables(p))}개" if p.exists() else f"{schema} · 파일 없음"
+
+
+def core_tech_badge(core_tech: str | None) -> str:
+    if core_tech == "O":
+        return "<span class='otag o'>O · 탐지함</span>"
+    if core_tech == "X":
+        return "<span class='otag x'>X · 탐지 안 함</span>"
+    return "<span class='otag none'>선택 필요</span>"
+
+
+def setting_rows(schema, model, effort, core_tech) -> str:
+    """요약 카드의 '항목 · 값' 줄들 (STEP 0 설정 요약, STEP 3 실행 설정 공통)."""
+    keywords = {"O": "keywords.txt (sys_cd=*) + keyword_core_tech.txt", "X": "keywords.txt"}.get(core_tech, "-")
+    return (f"<div class='kv'>"
+            f"<span class='k'>스키마</span><span class='v'>{html.escape(schema_label(schema))}</span>"
+            f"<span class='k'>LLM 모델</span><span class='v'>{html.escape(model or '-')}</span>"
+            f"<span class='k'>추론 정도</span><span class='v'>{html.escape(effort or '-')}</span>"
+            f"<span class='k'>국가핵심기술</span><span class='v'>{core_tech_badge(core_tech)}</span>"
+            f"<span class='k'>키워드</span><span class='v'>{keywords}</span></div>")
+
+
+def setup_summary(schema, model, effort, core_tech) -> str:
+    """STEP 0 오른쪽 '설정 요약' 카드: 고른 값 + O/X에 따른 처리 흐름."""
+    steps = {"O": [("국가핵심기술(HBM) 탐지", True), ("포함 테이블만 키워드 매칭", False), ("민감 판정", False),
+                   ("고위험 태깅 (L1 규칙)", True)],
+             "X": [("키워드 매칭", False), ("민감 판정", False), ("고위험 태깅 (LLM)", False)]}.get(core_tech)
+    if steps:
+        flow = "<i>→</i>".join(f"<span class='s{' on' if on else ''}'>{name}</span>" for name, on in steps)
+    else:
+        flow = "<span class='muted'>국가핵심기술 탐지 여부를 고르면 처리 흐름이 표시됩니다.</span>"
+    return (f"<div class='summary'><h4>설정 요약</h4>{setting_rows(schema, model, effort, core_tech)}"
+            f"<div style='border-top:1px solid #eef0f4;margin:14px 0 10px'></div>"
+            f"<div class='muted' style='font-weight:700'>처리 흐름</div><div class='flow'>{flow}</div></div>")
+
+
+def keyword_note(core_tech) -> str:
+    """STEP 1 위쪽 안내 문구: O/X에 따라 판정에 쓰이는 키워드가 다르다."""
+    if core_tech == "O":
+        return ("<div class='muted' style='margin:2px 0 6px'>국가핵심기술 탐지 <b>O</b> — 일반 키워드 중 "
+                "sys_cd가 <b>*</b>(공통)인 것과 국가핵심기술 키워드 전체가 판정에 쓰입니다.</div>")
+    return ""
+
+
+def set_head(no: int, title: str, sub: str) -> str:
+    """STEP 0 설정 카드의 제목줄: 번호 · 제목 · 설명."""
+    return f"<div class='sethead'><span class='n'>{no}</span>{title}</div><div class='setsub'>{sub}</div>"
+
+
+def setup_next(core_tech):
+    if core_tech is None:
+        gr.Warning("국가핵심기술 탐지 여부(O/X)를 선택해 주세요.")
+        return gr.Tabs(selected="setup")
+    return gr.Tabs(selected="keyword")
+
+
+# =====================================================================
+# 3 실행 · 결과
+# =====================================================================
+def run_config_html(schema, model, effort, core_tech) -> str:
+    """STEP 3 왼쪽 '실행 설정' 카드 (읽기 전용. 바꾸려면 STEP 0으로)."""
+    return f"<div class='runcfg'><h4>실행 설정</h4>{setting_rows(schema, model, effort, core_tech)}</div>"
+
+
 def stage_html() -> str:
-    """진행 단계(준비 → 판정 → 엑셀 저장 → 완료) + 진행 막대."""
-    names = ["준비", "판정", "엑셀 저장", "완료"]
+    """진행 단계(준비 → [탐지] → 판정 → 엑셀 저장 → 완료) + 진행 막대. 탐지는 국가핵심기술 O일 때만."""
+    names = ["준비", "국가핵심기술 탐지", "판정", "엑셀 저장", "완료"] if STATE.core_tech else ["준비", "판정", "엑셀 저장", "완료"]
     cur = names.index(STATE.stage) if STATE.stage in names else -1
     chips = "".join(
         f"<div style='flex:1;text-align:center;padding:6px 2px;border-radius:6px;font-size:12px;font-weight:700;"
         f"background:{'#2f5bea' if i == cur else '#e6f6ef' if i < cur else '#eef0f3'};"
-        f"color:{'#fff' if i == cur else '#1f9d6b' if i < cur else '#5b6577'}'>{n}</div>" for i, n in enumerate(names))
+        f"color:{'#fff' if i == cur else '#1f9d6b' if i < cur else '#5b6577'}'>{'탐지' if n == '국가핵심기술 탐지' else n}</div>"
+        for i, n in enumerate(names))
     done, total = STATE.counts["done"], max(STATE.total, 1)
     pct = 100 if STATE.stage == "완료" else int(done / total * 100)
     elapsed = time.time() - STATE.started if STATE.started else 0
-    remain = elapsed / done * (STATE.total - done) if done else 0
+    stage_elapsed = time.time() - STATE.stage_started if STATE.stage_started else 0
+    remain = stage_elapsed / done * (STATE.total - done) if done else 0
+    what = "탐지" if STATE.stage == "국가핵심기술 탐지" else "판정"
+    found = f" · 국가핵심기술 포함 {STATE.counts['core_tech']}개" if STATE.core_tech and STATE.stage != "준비" else ""
     return (f"<div style='display:flex;gap:6px;margin-bottom:8px'>{chips}</div>"
             f"<div style='height:8px;background:#e8ecf3;border-radius:4px;overflow:hidden'>"
             f"<div style='height:100%;width:{pct}%;background:#2f5bea'></div></div>"
-            f"<div class='muted' style='margin-top:6px'>{done} / {STATE.total} 테이블 · 경과 {app.format_elapsed(elapsed)}"
+            f"<div class='muted' style='margin-top:6px'>{what} {done} / {STATE.total} 테이블{found} · 경과 {app.format_elapsed(elapsed)}"
             f"{' · 남은 예상 ' + app.format_elapsed(remain) if STATE.running and done else ''}</div>")
 
 
 def load_result(path) -> pd.DataFrame:
-    return pd.read_excel(path, dtype=str).fillna("") if path else pd.DataFrame()
+    """결과 엑셀의 result 시트를 화면용으로 읽는다 (테이블 1건 = 1행)."""
+    if not path:
+        return pd.DataFrame()
+    df = pd.read_excel(path, sheet_name="result", dtype=str).fillna("")
+    if "matched_keyword" in df.columns:          # 국가핵심기술 분기: 매칭 키워드 1개 = 1행 → 테이블별로 합친다
+        df = merge_keyword_rows(df)
+    return df
+
+
+def merge_keyword_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """국가핵심기술 분기 엑셀(매칭 키워드 1개 = 1행)을 테이블 1건 = 1행으로 합친다. (화면 표시용)"""
+    def join(values) -> str:                      # " | "로 이어진 값들을 중복 없이 합친다
+        return " | ".join(dict.fromkeys(v for x in values for v in x.split(" | ") if v))
+
+    rows = []
+    for _, g in df.groupby("table_id", sort=False):
+        kw = g[g["matched_keyword"] != ""]
+        tags = dict.fromkeys(t for x in g["high_risk_tag"] for t in x.split("|") if t)
+        rows.append({**g.iloc[0].to_dict(),
+                     "sensitive_columns": join(g["sensitive_columns"]),
+                     "row_conditions": join(g["row_conditions"]),
+                     "matched_keywords": join(kw["matched_keyword_id"] + ":" + kw["matched_keyword"]),
+                     "high_risk_tag": "|".join(tags),
+                     "high_risk_tag_reason": join(g["high_risk_tag_reason"])})
+    return pd.DataFrame(rows)
 
 
 KPI = [("sensitive", "민감", "kpi-red"), ("non-sensitive", "비민감", "kpi-grn"),
@@ -597,10 +809,14 @@ def tag_html(full: pd.DataFrame) -> str:
     tags = sens["high_risk_tag"].str.split("|").explode().str.strip()
     counts = tags[tags != ""].value_counts()
     total = max(int(counts.sum()), 1)
+    if set(counts.index) <= set(TAG_COLORS):     # 기본 5개 유형: 0건이어도 모두 표시
+        colors = TAG_COLORS
+    else:                                        # 국가핵심기술_{L1}: 실제로 나온 태그만, 많은 순서로
+        colors = {t: EXTRA_TAG_COLORS[i % len(EXTRA_TAG_COLORS)] for i, t in enumerate(counts.index)}
     bar = "".join(f"<div title='{t} {counts.get(t, 0)}' style='width:{counts.get(t, 0) / total * 100:.1f}%;background:{c}'></div>"
-                  for t, c in TAG_COLORS.items())
+                  for t, c in colors.items())
     legend = " ".join(f"<span style='margin-right:10px'><span style='display:inline-block;width:8px;height:8px;"
-                      f"border-radius:50%;background:{c}'></span> {t} {counts.get(t, 0)}</span>" for t, c in TAG_COLORS.items())
+                      f"border-radius:50%;background:{c}'></span> {t} {counts.get(t, 0)}</span>" for t, c in colors.items())
     return (f"<div style='display:flex;justify-content:space-between'><b>고위험 유형 분포</b>"
             f"<span class='muted'>민감 {len(sens)}건 기준 · 복수 태그</span></div>"
             f"<div style='display:flex;height:10px;border-radius:5px;overflow:hidden;background:#eef0f3;margin:8px 0'>{bar}</div>"
@@ -698,9 +914,10 @@ def download_button(path):
     return gr.DownloadButton(f"⬇ 다운로드 ({file_size_label(path)})", value=str(path), interactive=True, size="sm")
 
 
-def run_pipeline(schema: str, model: str, effort: str):
+def run_pipeline(schema: str, model: str, effort: str, core_tech: bool):
     try:
-        STATE.result_path = app.run(schema=schema, model=model, reasoning_effort=effort,
+        STATE.result_path = app.run(schema=schema, model=model, reasoning_effort=effort, core_tech=core_tech,
+                                    on_stage=STATE.set_stage, on_detect=STATE.add_detect,
                                     on_result=STATE.add, stop_event=STATE.stop_event)
     except Exception:
         logging.exception("실행 실패")
@@ -709,23 +926,26 @@ def run_pipeline(schema: str, model: str, effort: str):
         STATE.stage = "완료"
 
 
-def start_run(schema, model, effort):
+def start_run(schema, model, effort, core_tech):
     """실행 버튼: 백그라운드에서 파이프라인을 돌리고, 1초마다 화면을 갱신한다."""
     if STATE.running:
         raise gr.Error("이미 실행 중입니다.")
-    table_path = app.tables_file(schema)
-    if not table_path.exists():
-        raise gr.Error(f"data/{table_path.name} 파일이 없습니다. 스키마 선택과 파일 이름을 확인해 주세요.")
-    if not KEYWORDS_FILE.exists():
-        raise gr.Error("data/keywords.txt 파일이 없습니다.")
+    if core_tech is None:
+        raise gr.Error("STEP 0에서 국가핵심기술 탐지 여부(O/X)를 선택해 주세요.")
+    use_core_tech = core_tech == "O"
+    missing = [f"data/{p.name}" for p in app.input_files(schema, use_core_tech) if not p.exists()]
+    if missing:
+        raise gr.Error(f"입력 파일이 없습니다: {', '.join(missing)}. 스키마 선택과 파일 이름을 확인해 주세요.")
+    if use_core_tech and importlib.util.find_spec("lakes") is None:   # 국가핵심기술 탐지는 사내 Data Lake SDK로 조회한다
+        raise gr.Error("국가핵심기술 탐지에 필요한 Data Lake SDK(lakes)를 찾을 수 없습니다.")
     try:
         load_settings(model=model, reasoning_effort=effort)   # .env의 LLM 연결 정보 확인
     except ValueError as e:
         raise gr.Error(str(e))
-    tables = load_tables(table_path)
-    STATE.reset(total=len(tables))
+    tables = load_tables(app.tables_file(schema))
+    STATE.reset(total=len(tables), core_tech=use_core_tech)
     STATE.table_info = {t.table_id: t for t in tables}
-    worker = threading.Thread(target=run_pipeline, args=(schema, model, effort), daemon=True)
+    worker = threading.Thread(target=run_pipeline, args=(schema, model, effort, use_core_tech), daemon=True)
     worker.start()
     keep = [gr.update()] * 5
     while worker.is_alive():
@@ -761,38 +981,53 @@ def on_select(full, shown, evt: gr.SelectData):
 def build() -> gr.Blocks:
     with gr.Blocks(title="고위험 데이터 분류기", fill_width=True) as demo:
         gr.HTML("<div class='apptitle'>고위험 데이터 분류기</div>")
-        with gr.Tabs(elem_id="steps", selected="run") as tabs:   # 앱을 열면 STEP 3(실행 · 결과)부터
+        with gr.Tabs(elem_id="steps", selected="setup") as tabs:   # 앱을 열면 STEP 0(분석 설정)부터
+
+            # ── 0 분석 설정 ──
+            with gr.Tab("분석 설정", id="setup") as setup_tab:
+                choices = schema_choices()
+                default = next((v for l, v in choices if "없음" not in l), app.SCHEMAS[0])
+                with gr.Row(equal_height=False):
+                    with gr.Column(scale=3):
+                        with gr.Column(elem_classes="setcard"):
+                            gr.HTML(set_head(1, "분석 대상", "판정할 Data Lake 스키마를 고릅니다."))
+                            schema = gr.Radio(choices, value=default, label="스키마", info=schema_info(default),
+                                              elem_classes="chips")
+                        with gr.Column(elem_classes="setcard"):
+                            gr.HTML(set_head(2, "LLM 설정", "추론 정도가 높을수록 판단이 꼼꼼하지만 오래 걸립니다."))
+                            with gr.Row():
+                                model = gr.Dropdown(MODELS, value=MODELS[0], label="LLM 모델", scale=1)
+                                effort = gr.Radio(REASONING_EFFORTS, value=DEFAULT_EFFORT, label="추론 정도 (reasoning_effort)",
+                                                  elem_classes="seg", scale=1)
+                        with gr.Column(elem_classes="setcard"):
+                            gr.HTML(set_head(3, "국가핵심기술 탐지",
+                                             "선택에 따라 다른 처리 흐름으로 판정합니다. 반드시 하나를 골라야 다음 단계로 넘어갑니다."))
+                            core_tech = gr.Radio(CORE_TECH_CHOICES, value=None, show_label=False, container=False,
+                                                 elem_classes="choice")
+                    with gr.Column(scale=2, min_width=320):
+                        summary = gr.HTML(setup_summary(default, MODELS[0], DEFAULT_EFFORT, None))
+                with gr.Row(elem_classes="actionbar"):
+                    gr.HTML("<span class='muted'>설정은 STEP 3 실행 시 그대로 사용됩니다. 실행 전 언제든 이 단계로 돌아와 바꿀 수 있습니다.</span>")
+                    setup_next_btn = gr.Button("다음: 키워드 관리 →", variant="primary", size="sm", scale=0, min_width=160)
+
+                settings = [schema, model, effort, core_tech]
+                schema.input(lambda s: gr.Radio(info=schema_info(s)), schema, schema)
+                for comp in settings:
+                    comp.change(setup_summary, settings, summary)
+                setup_tab.select(lambda s: gr.Radio(choices=schema_choices(), value=s, info=schema_info(s)), schema, schema)
+                setup_next_btn.click(setup_next, core_tech, tabs)
 
             # ── 1 키워드 관리 ──
+            # 국가핵심기술 O를 고르면 '국가핵심기술 키워드' 탭이 나타난다 (X면 일반 키워드만)
             with gr.Tab("키워드 관리", id="keyword"):
-                first = read_keywords()
-                kw_full, kw_orig = gr.State(first), gr.State(first)
-                c0, b0, m0 = kw_summary(first, first)
-                kw_cards = gr.HTML(c0)
-                kw_query = gr.Textbox(placeholder="🔍 키워드 · 설명 · 유사어 검색", show_label=False, container=False)
-                kw_sys = gr.Radio(sys_choices(first), value="전체", label="시스템 (sys_cd)", elem_classes="chips")
-                kw_msg = gr.Markdown(m0)
-                with gr.Row(elem_id="kw-tablebar"):          # 표 머리줄의 복사·확대 아이콘 왼쪽에 겹쳐 놓는다
-                    kw_addbtn = gr.Button("＋ 행 추가", size="sm", scale=0, min_width=90)
-                kw_table = gr.Dataframe(value=kw_view(first, first, "전체", ""), interactive=True, wrap=True,
-                                        static_columns=[0], max_height=520,
-                                        column_widths=["5%", "8%", "11%", "24%", "18%", "9%", "9%", "9%", "7%"],   # 합 100% → 화면 너비에 맞춰 늘어남
-                                        label="셀을 눌러 편집 · 초록 = 신규, 노랑 = 수정, 회색 = history '삭제', 빨강 = 저장 전에 고칠 칸")
-                with gr.Row(elem_classes="actionbar"):
-                    kw_bar = gr.HTML(b0)
-                    kw_revert_btn = gr.Button("↺ 원본으로 되돌리기", size="sm", scale=0, min_width=150)
-                    kw_save_btn = gr.Button("💾 저장", size="sm", scale=0, min_width=80)
-                    kw_next_btn = gr.Button("다음: 프롬프트 편집 →", variant="primary", size="sm", scale=0, min_width=160)
-
-                outs = [kw_full, kw_table, kw_cards, kw_bar, kw_msg, kw_sys]
-                kw_table.input(kw_on_edit, [kw_table, kw_full, kw_orig, kw_sys, kw_query], outs, trigger_mode="always_last")
-                kw_sys.change(kw_refresh, [kw_full, kw_orig, kw_sys, kw_query], outs)
-                kw_query.submit(kw_refresh, [kw_full, kw_orig, kw_sys, kw_query], outs)
-                kw_query.change(kw_refresh, [kw_full, kw_orig, kw_sys, kw_query], outs)
-                kw_addbtn.click(kw_add_row, [kw_full, kw_orig, kw_sys, kw_query], outs)
-                kw_save_btn.click(kw_save, [kw_full, kw_orig, kw_sys, kw_query], outs + [kw_orig])
-                kw_revert_btn.click(kw_revert, [kw_sys, kw_query], outs + [kw_orig])
-                kw_next_btn.click(kw_next, [kw_full, kw_orig], tabs)
+                kw_note = gr.HTML(keyword_note(None))
+                with gr.Tabs(selected="kw_general") as kw_tabs:
+                    with gr.Tab(GENERAL_KW.name, id="kw_general"):
+                        keyword_editor(GENERAL_KW, tabs)
+                    with gr.Tab(CORE_KW.name, id="kw_core", visible=False) as core_kw_tab:
+                        keyword_editor(CORE_KW, tabs)
+                core_tech.change(lambda v: (keyword_note(v), gr.Tab(visible=v == "O"), gr.Tabs(selected="kw_general")),
+                                 core_tech, [kw_note, core_kw_tab, kw_tabs])
 
             # ── 2 프롬프트 편집 ──
             with gr.Tab("프롬프트 편집", id="prompt"):
@@ -843,15 +1078,10 @@ def build() -> gr.Blocks:
             with gr.Tab("실행 · 결과", id="run") as run_tab:
                 full_result, active = gr.State(pd.DataFrame()), gr.State(None)
                 with gr.Row():
-                    # 좌측: 실행 설정 → 실행 → 진행 단계 → 로그
+                    # 좌측: 실행 설정(STEP 0에서 고른 값) → 실행 → 진행 단계 → 로그
                     with gr.Column(scale=1, min_width=280):
-                        with gr.Group():
-                            choices = schema_choices()
-                            default = next((v for l, v in choices if "없음" not in l), app.SCHEMAS[0])
-                            schema = gr.Radio(choices, value=default, label="스키마", info=schema_info(default),
-                                              elem_classes="chips")
-                            model = gr.Dropdown(MODELS, value=MODELS[0], label="LLM 모델")
-                            effort = gr.Radio(REASONING_EFFORTS, value=DEFAULT_EFFORT, label="추론 정도 (reasoning_effort)", elem_classes="seg")
+                        run_cfg = gr.HTML(run_config_html(default, MODELS[0], DEFAULT_EFFORT, None))
+                        edit_btn = gr.Button("⚙ 설정 변경 (STEP 0)", size="sm")
                         with gr.Row():
                             run_btn = gr.Button("▶ 실행", variant="primary", size="md", scale=3, min_width=120)
                             stop_btn = gr.Button("■ 중지", size="md", scale=1, min_width=70)
@@ -878,9 +1108,9 @@ def build() -> gr.Blocks:
                         close_btn = gr.Button("✕ 닫기", size="sm", scale=0, min_width=70, elem_id="close-detail")
                         detail = gr.HTML()
 
-                schema.input(lambda s: gr.Radio(info=schema_info(s)), schema, schema)
-                run_tab.select(lambda s: gr.Radio(choices=schema_choices(), value=s, info=schema_info(s)), schema, schema)
-                run_btn.click(start_run, [schema, model, effort],
+                run_tab.select(run_config_html, settings, run_cfg)
+                edit_btn.click(lambda: gr.Tabs(selected="setup"), None, tabs)
+                run_btn.click(start_run, settings,
                               [stage, log_box, *kpis, full_result, active, tags, preview, download_btn])
                 stop_btn.click(stop_run)
                 for btn, (key, _, _) in zip(kpis, KPI):

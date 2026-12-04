@@ -15,7 +15,7 @@ from .llm_client import LLMClient
 from .models import TABLE_TARGET, Keyword, KeywordHit, LLMDecision, TableMeta, TableResult
 from .parser import parse_decision
 from .postprocess import finalize, merge_decisions
-from .preprocess import KeywordMatcher, build_table_payload, chunk_table, format_hints
+from .preprocess import KeywordMatcher, build_table_payload, chunk_table, drop_unloaded_columns, format_hints
 from .prompt import RETRY_SUFFIX, build_system_prompt, build_user_prompt
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,13 @@ class SensitiveTableClassifier:
                 "prompt_version": self.s.prompt_version,
                 "processed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         hits: list[KeywordHit] = []
+        table, dropped = drop_unloaded_columns(table)       # 잠금 N + 대표 값 없는 컬럼은 판단 대상에서 뺀다
+        if dropped:
+            meta["dropped_columns"] = dropped
+        if not table.columns:                                # 판단할 컬럼이 하나도 없으면 LLM을 부르지 않는다
+            return TableResult(table_id=table.table_id, sys_cd=table.sys_cd, decision="non-sensitive",
+                               decision_reason="모든 컬럼에 대표 값이 없어(데이터 미적재) 판단할 컬럼이 없습니다.",
+                               confidence=1.0, meta=meta)
         try:
             kw_index, hits, prompts = self._prepare(table)
             decisions, retries = [], 0

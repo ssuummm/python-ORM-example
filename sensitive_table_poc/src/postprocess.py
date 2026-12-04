@@ -60,6 +60,12 @@ def _check_row_condition(cond: str, column: str, col_names: set[str],
     return errs
 
 
+def condition_columns(cond: str, cols: dict) -> list[str]:
+    """row_condition 안에 쓰인 테이블 컬럼명 (따옴표 안의 값은 제외, 나온 순서대로)."""
+    words = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", _QUOTED.sub("''", cond or ""))
+    return list(dict.fromkeys(cols[w.upper()].column_name for w in words if w.upper() in cols))
+
+
 def finalize(table: TableMeta, d: LLMDecision, kw_index: dict[str, Keyword],
              hits: list[KeywordHit], settings: Settings, meta: dict) -> TableResult:
     warnings: list[str] = []
@@ -78,7 +84,7 @@ def finalize(table: TableMeta, d: LLMDecision, kw_index: dict[str, Keyword],
                 warnings.append(f"{where}: 존재하지 않는 keyword_id '{kid}' 제거")
                 continue
             out.append(MatchedKeywordInfo(keyword_id=k.keyword_id, keyword=k.keyword,
-                                          sys_cd=k.sys_cd))
+                                          sys_cd=k.sys_cd, levels=k.levels))
         return out
 
     # --- 민감 항목 검증 ---
@@ -92,7 +98,7 @@ def finalize(table: TableMeta, d: LLMDecision, kw_index: dict[str, Keyword],
         if not mk:
             review.append(f"{col}: 근거 키워드 없이 민감 판정")
         ev = [e for e in it.evidence if e in ALLOWED_EVIDENCE]
-        rc = None
+        rc, rc_cols = None, []
         if it.type == "row_condition":
             rc = (it.row_condition or "").strip()
             c = cols[col.upper()]
@@ -101,7 +107,8 @@ def finalize(table: TableMeta, d: LLMDecision, kw_index: dict[str, Keyword],
                 errs = ["row_condition 비어 있음"]
             if errs:
                 review.extend(f"{col}: {e}" for e in errs)
-        findings.append(SensitiveFinding(type=it.type, column_name=col, row_condition=rc,
+            rc_cols = condition_columns(rc, cols)
+        findings.append(SensitiveFinding(type=it.type, column_name=col, row_condition=rc, condition_columns=rc_cols,
                                          matched_keywords=mk, evidence=ev,
                                          reason=it.reason, confidence=it.confidence))
 

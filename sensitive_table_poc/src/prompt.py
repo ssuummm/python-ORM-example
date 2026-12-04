@@ -23,6 +23,8 @@ def format_keywords(kws: list[Keyword]) -> str:
     lines = []
     for k in kws:
         parts = [k.keyword_id, k.keyword]
+        if k.levels:                                   # 국가핵심기술 키워드: L1 > L2 > L3 > L4 분류
+            parts.append("분류: " + " > ".join(v for v in k.levels if v))
         if k.equivalent_terms:
             parts.append("동치 표현: " + ", ".join(k.equivalent_terms))
         if k.description:

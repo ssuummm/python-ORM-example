@@ -4,6 +4,8 @@
 
 - 키워드 파일(keywords.txt) 열: sys_cd, keyword, description, equivalent_terms, high_risk_tag,
                               source, source_detail, history
+- 국가핵심기술 키워드 파일(keyword_core_tech.txt) 열: L1, L2, L3, L4, L5_keyword, equivalent_terms,
+                              source, source_detail, history
 - 크롤링 결과 파일 열(한글): 시스템코드, 스키마, 테이블명(물리), 테이블한글명, 원천테이블, 잠금여부, 설명, 컬럼,
                       컬럼설명, 동치컬럼, 표준용어, 표준용어내용, 데이터타입, 샘플값, 샘플산출방법
   (테이블명, 추가설명, 속성 열은 쓰지 않는다)
@@ -73,6 +75,42 @@ def load_keywords(path: str) -> list[Keyword]:
             description=row["description"],
             equivalent_terms=equivalent_terms,
             sys_cd=sys_cd,
+        ))
+    return keywords
+
+
+CORE_TECH_LEVELS = ["l1", "l2", "l3", "l4"]   # 국가핵심기술 분류 열 (read_txt가 열 이름을 소문자로 바꾼다)
+
+
+def load_core_tech_keywords(path: str) -> list[Keyword]:
+    """keyword_core_tech.txt를 읽는다. (국가핵심기술 탐지 O 분기에서만 사용)
+
+    열: L1, L2, L3, L4, L5_keyword, equivalent_terms, source, source_detail, history
+    - 키워드 = L5_keyword, 분류 = [L1, L2, L3, L4] → LLM에는 키워드 · 분류 · 동치 표현을 보낸다
+    - 문자열 매칭(사전 매칭)은 L5_keyword와 equivalent_terms로만 한다 (L1~L4는 분류명이라 매칭하지 않음)
+    - 모든 시스템에 적용(sys_cd="*")하고, keyword_id는 T-001 형태로 매긴다 (일반 키워드 K-001과 구분)
+    - source, source_detail은 기록용이라 읽지 않는다. history가 "삭제"인 키워드는 제외한다.
+    """
+    df = read_txt(path)
+    missing = [c for c in [*CORE_TECH_LEVELS, "l5_keyword"] if c not in df.columns]
+    if missing:
+        raise ValueError(f"{Path(path).name}에 필요한 열이 없습니다: {', '.join(c.upper() for c in missing)}")
+    for col in ("equivalent_terms", "history"):          # 선택 열이 없으면 빈 값으로 채운다
+        if col not in df.columns:
+            df[col] = ""
+    df = df[df["l5_keyword"] != ""]                          # 키워드가 빈 행 제거
+    df = df[df["history"] != "삭제"]                         # history가 '삭제'인 키워드 제외
+    df = df.drop_duplicates(subset=[*CORE_TECH_LEVELS, "l5_keyword"])   # 같은 분류의 같은 키워드 중복 제거
+
+    keywords = []
+    for number, row in enumerate(df.to_dict("records"), start=1):
+        equivalent_terms = [t.strip() for t in row["equivalent_terms"].split("|") if t.strip()]
+        keywords.append(Keyword(
+            keyword_id=f"T-{number:03d}",                    # 예: T-001
+            keyword=row["l5_keyword"],
+            equivalent_terms=equivalent_terms,
+            sys_cd="*",
+            levels=[row[c] for c in CORE_TECH_LEVELS],
         ))
     return keywords
 

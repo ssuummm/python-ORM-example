@@ -1,7 +1,9 @@
 """2단계 고위험 유형 태깅: 민감 테이블의 고위험 유형(태그) 매핑.
 
-민감 판정·검증이 끝난 테이블에 대해, 판정 근거(민감 컬럼·행 조건·매칭 키워드·판정 이유)를
-LLM에 한 번 더 보내 어떤 고위험 유형에 해당하는지 고른다. 유형은 여러 개 고를 수 있다.
+- 국가핵심기술 탐지 X (기본): 판정 근거(민감 컬럼·행 조건·매칭 키워드·판정 이유)를 LLM에 한 번 더 보내
+  어떤 고위험 유형에 해당하는지 고른다. 유형은 여러 개 고를 수 있다. → HighRiskTagger
+- 국가핵심기술 탐지 O: LLM 없이, 매칭된 국가핵심기술 키워드의 L1을 그대로 태그로 쓴다. → tag_core_tech()
+  (국가핵심기술 키워드 없이 일반 키워드로만 민감이 된 테이블은 X와 같이 HighRiskTagger로 태깅 → app.py)
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ TAG_PROMPT_FILE = PROMPT_DIR / "tag_prompt.md"
 # 고위험 유형은 아래 5개로 고정한다. LLM 응답의 tag가 이 중 하나가 아니면 버린다.
 # (유형을 바꿀 때는 이 목록과 tag_prompt.md의 '고위험 유형 정의'를 함께 고친다.)
 TAG_NAMES = ("재무성과", "영업기밀", "사업계획", "기술노하우", "전략제품")
+CORE_TECH_TAG_PREFIX = "국가핵심기술_"     # 국가핵심기술 분기의 태그 = 국가핵심기술_{L1}
 
 
 class TagAnswer(BaseModel):
@@ -98,3 +101,23 @@ class HighRiskTagger:
             if t.tag in TAG_NAMES and t.tag not in tags:   # 정해진 5개 유형만, 중복은 처음 것만
                 tags[t.tag] = t
         return list(tags.values())
+
+
+def tag_core_tech(result: TableResult) -> TableResult:
+    """국가핵심기술 분기의 고위험 태그 (규칙 기반, LLM 호출 없음).
+
+    민감 판정에서 매칭된 키워드 중 국가핵심기술 키워드(keyword_core_tech.txt)의 L1을 태그로 붙인다.
+    예) 매칭 키워드 HBM3E (L1=반도체) → 국가핵심기술_반도체
+    일반 키워드(keywords.txt의 sys_cd="*")는 L1이 없어 태그를 만들지 않는다.
+    태그가 하나도 안 붙으면(일반 키워드로만 민감) high_risk_tags가 빈 목록으로 남는다 → app.py가 LLM 태깅을 이어서 한다.
+    """
+    keywords_by_tag: dict[str, list[str]] = {}
+    for finding in result.sensitive_data:
+        for m in finding.matched_keywords:
+            if m.levels and m.levels[0]:
+                kws = keywords_by_tag.setdefault(CORE_TECH_TAG_PREFIX + m.levels[0], [])
+                if m.keyword not in kws:
+                    kws.append(m.keyword)
+    result.high_risk_tags = [HighRiskTag(tag=tag, reason="매칭 키워드: " + ", ".join(kws))
+                             for tag, kws in keywords_by_tag.items()]
+    return result
