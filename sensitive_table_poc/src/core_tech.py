@@ -28,7 +28,11 @@ log = logging.getLogger(__name__)
 # ── 설정 (필요하면 여기 값만 바꾼다) ──────────────────
 CATALOG = "lake_catalog"
 DETECT_WORKERS = 2               # 동시에 조회할 테이블 수. StarRocks 부하가 크면 1로 낮춘다
-PROD_ID_TEXT = "prod_id"         # 컬럼명에 이 글자가 들어가면 제품 ID 컬럼으로 본다 (대소문자 무시)
+PROD_ID_TEXT = "prod_id"
+# StarRocks는 식 하나에 들어가는 항목 수를 10,000개로 제한한다(max_scalar_operator_flat_children).
+# 제품 ID 7천여 개를 컬럼 여러 개에 OR로 붙이면 이 한도를 넘어 "Expression too complex" 오류가 나므로,
+# 쿼리 1개에는 컬럼 1개 + 제품 ID 최대 IN_CHUNK개만 넣는다.
+IN_CHUNK = 9000         # 컬럼명에 이 글자가 들어가면 제품 ID 컬럼으로 본다 (대소문자 무시)
 
 # 국가핵심기술(HBM) 제품 ID 목록 (처음에 한 번만 조회)
 HBM_PROD_QUERY = """
@@ -105,6 +109,12 @@ def sql_in_list(values: set[str]) -> str:
     return ", ".join("'" + v.replace("'", "''") + "'" for v in sorted(values))
 
 
+def sql_in_lists(values: set[str], size: int = IN_CHUNK) -> list[str]:
+    """제품 ID를 size개씩 나눈 IN 목록들 (식 복잡도 한도를 넘지 않도록)."""
+    ordered = sorted(values)
+    return [sql_in_list(set(ordered[i:i + size])) for i in range(0, len(ordered), size)]
+
+
 def build_exists_query(table_id: str, columns: list[str], in_list: str) -> str:
     """제품 ID 컬럼 중 하나라도 HBM 제품 ID인 행을 1건만 찾는 SQL."""
     col_list = ", ".join(f"`{c}`" for c in columns)
@@ -120,7 +130,7 @@ def first_hbm_id(df: pd.DataFrame, prod_ids: set[str]) -> str:
     return str(df.iloc[0, 0])
 
 
-def detect_table(table: TableMeta, prod_ids: set[str], in_list: str) -> DetectResult:
+def detect_table(table: TableMeta, prod_ids: set[str], in_lists: list[str]) -> DetectResult:
     r = DetectResult(table_id=table.table_id, schema_name=table.schema_name, table_name=table.table_name,
                      prod_id_columns=find_prod_id_columns(table))
     if not r.prod_id_columns:
@@ -129,13 +139,17 @@ def detect_table(table: TableMeta, prod_ids: set[str], in_list: str) -> DetectRe
     if table.locked:                                 # 권한이 없어 조회해도 실패하므로 건너뜀
         r.status = LOCKED
         return r
-    try:
-        df = run_query(build_exists_query(table.table_id, r.prod_id_columns, in_list))
-    except Exception as e:                           # 조회 실패 → 에러_로그 시트에 남는다
-        r.status, r.note = FAILED, f"{type(e).__name__}: {e}"[:300]
-        return r
-    if len(df):
-        r.status, r.found_prod_id = FOUND, first_hbm_id(df, prod_ids)
+    # 컬럼 1개 × 제품 ID 묶음 1개씩 조회하고, 하나라도 찾으면 바로 멈춘다
+    for column in r.prod_id_columns:
+        for in_list in in_lists:
+            try:
+                df = run_query(build_exists_query(table.table_id, [column], in_list))
+            except Exception as e:                   # 조회 실패 → 에러_로그 시트에 남는다
+                r.status, r.note = FAILED, f"{column}: {type(e).__name__}: {e}"[:300]
+                return r
+            if len(df):
+                r.status, r.found_prod_id = FOUND, first_hbm_id(df, prod_ids)
+                return r
     return r
 
 
@@ -151,12 +165,13 @@ def detect_core_tech_tables(tables: list[TableMeta], on_progress=None, stop_even
     prod_ids = load_hbm_prod_ids()
     if not prod_ids:
         raise ValueError("HBM 제품 ID를 찾지 못했습니다. core_tech.py의 HBM_PROD_QUERY를 확인해 주세요.")
-    in_list = sql_in_list(prod_ids)
-    log.info("HBM 제품 ID %d개 · 탐지 대상 테이블 %d개 (동시 %d건)", len(prod_ids), len(tables), DETECT_WORKERS)
+    in_lists = sql_in_lists(prod_ids)
+    log.info("HBM 제품 ID %d개(%d묶음) · 탐지 대상 테이블 %d개 (동시 %d건)",
+             len(prod_ids), len(in_lists), len(tables), DETECT_WORKERS)
 
     results: dict[str, DetectResult] = {}
     with ThreadPoolExecutor(max_workers=DETECT_WORKERS) as ex:
-        futs = {ex.submit(detect_table, t, prod_ids, in_list): t for t in tables}
+        futs = {ex.submit(detect_table, t, prod_ids, in_lists): t for t in tables}
         for i, f in enumerate(as_completed(futs), 1):
             r = f.result()
             results[r.table_id] = r
