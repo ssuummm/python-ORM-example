@@ -37,9 +37,14 @@ def tables_file(schema: str) -> Path:
     return ROOT / "data" / f"datalake_crawling_result_{schema}.txt"
 
 
-def input_files(schema: str, core_tech: bool) -> list[Path]:
-    """실행에 필요한 입력 파일 목록."""
-    files = [tables_file(schema), KEYWORDS_FILE]
+def as_schema_list(schemas) -> list[str]:
+    """'cim' 또는 ['cim', 'erp'] → ['cim', 'erp'] (중복 제거, 순서 유지)."""
+    return list(dict.fromkeys([schemas] if isinstance(schemas, str) else schemas))
+
+
+def input_files(schemas, core_tech: bool) -> list[Path]:
+    """실행에 필요한 입력 파일 목록 (스키마는 1개 또는 여러 개)."""
+    files = [tables_file(s) for s in as_schema_list(schemas)] + [KEYWORDS_FILE]
     if core_tech:
         files.append(CORE_TECH_KEYWORDS_FILE)
     return files
@@ -57,11 +62,12 @@ def load_run_keywords(core_tech: bool):
     return [k for k in keywords if k.sys_cd == "*"] + load_core_tech_keywords(CORE_TECH_KEYWORDS_FILE)
 
 
-def run(schema: str = SCHEMAS[0], model: str | None = None, reasoning_effort: str | None = None,
+def run(schema=SCHEMAS[0], model: str | None = None, reasoning_effort: str | None = None,
         core_tech: bool = False, on_stage=None, on_detect=None, on_result=None, stop_event=None) -> Path | None:
     """파이프라인 전체 실행. 결과 엑셀 경로를 돌려준다.
 
-    schema: 읽어 올 크롤링 결과 파일의 스키마명 (예: scm → datalake_crawling_result_scm.txt)
+    schema: 읽어 올 크롤링 결과 파일의 스키마명. 1개('scm') 또는 여러 개(['cim', 'erp'])
+            여러 개면 각 datalake_crawling_result_{스키마}.txt의 테이블을 합쳐 한 번에 돌리고 엑셀 1개로 저장한다
     model, reasoning_effort: UI에서 고른 값. None이면 환경변수(LLM_MODEL 등) 값을 쓴다
     core_tech: 국가핵심기술 탐지 여부 (STEP 0의 O/X)
       - False(X): 모든 테이블 → 민감 판정 → 고위험 태깅(LLM)
@@ -73,15 +79,16 @@ def run(schema: str = SCHEMAS[0], model: str | None = None, reasoning_effort: st
     on_result : 민감 판정이 테이블 1건 끝날 때마다 호출
     stop_event: threading.Event. 설정되면 아직 시작하지 않은 테이블은 취소하고 멈춘다
     """
-    missing = [str(p) for p in input_files(schema, core_tech) if not p.exists()]
+    schemas = as_schema_list(schema)
+    missing = [str(p) for p in input_files(schemas, core_tech) if not p.exists()]
     if missing:
         logging.error("입력 파일이 없습니다: %s", ", ".join(missing))
         return None
     s = load_settings(model=model, reasoning_effort=reasoning_effort)
     keywords = load_run_keywords(core_tech)
-    tables = load_tables(tables_file(schema))
+    tables = [t for name in schemas for t in load_tables(tables_file(name))]   # 스키마 여러 개면 테이블을 합친다
     logging.info("스키마 %s · 키워드 %d개, 대상 테이블 %d개 · 모델 %s · reasoning_effort %s · 국가핵심기술 %s",
-                 schema, len(keywords), len(tables), s.model, getattr(s, "reasoning_effort", "-"),
+                 ", ".join(schemas), len(keywords), len(tables), s.model, getattr(s, "reasoning_effort", "-"),
                  "O" if core_tech else "X")
 
     detections = None

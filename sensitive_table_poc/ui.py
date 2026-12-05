@@ -668,18 +668,53 @@ def table_count(path) -> int:
     return _TABLE_COUNTS[key]
 
 
-def schema_info(schema: str) -> str:
-    """스키마 칩 위에 보이는 안내 문구."""
-    p = app.tables_file(schema)
-    if not p.exists():
-        return f"{p.name} 파일이 없습니다"
-    return f"테이블 수: {table_count(p)}개"
+def total_tables(schemas) -> tuple[int, list[str]]:
+    """고른 스키마들의 테이블 수 합계와, 크롤링 결과 파일이 없는 스키마 목록."""
+    total, missing = 0, []
+    for s in app.as_schema_list(schemas or []):
+        p = app.tables_file(s)
+        if p.exists():
+            total += table_count(p)
+        else:
+            missing.append(s)
+    return total, missing
 
 
-def schema_label(schema: str) -> str:
-    """요약 카드용: 'cim · 테이블 132개'"""
-    p = app.tables_file(schema)
-    return f"{schema} · 테이블 {table_count(p)}개" if p.exists() else f"{schema} · 파일 없음"
+def schema_info(schemas) -> str:
+    """스키마 칩 위에 보이는 안내 문구: 고른 스키마 수와 테이블 수 합계."""
+    if not schemas:
+        return "스키마를 1개 이상 고르세요"
+    total, missing = total_tables(schemas)
+    note = f" · 파일 없음: {', '.join(missing)}" if missing else ""
+    return f"{len(schemas)}개 스키마 · 테이블 수: {total:,}개{note}"
+
+
+def schema_label(schemas) -> str:
+    """요약 카드용: 'cim, erp · 테이블 1,240개'"""
+    if not schemas:
+        return "선택 안 함"
+    total, missing = total_tables(schemas)
+    note = f" (파일 없음: {', '.join(missing)})" if missing else ""
+    return f"{', '.join(app.as_schema_list(schemas))} · 테이블 {total:,}개{note}"
+
+
+def available_schemas() -> list[str]:
+    """크롤링 결과 파일이 있는 스키마 (전체 선택 대상)."""
+    return [s for s in app.SCHEMAS if app.tables_file(s).exists()]
+
+
+def toggle_all_schemas(schemas):
+    """전체 선택 버튼: 파일이 있는 스키마를 모두 고른다. 이미 모두 골라져 있으면 모두 해제한다."""
+    every = available_schemas()
+    picked = [] if every and set(every) <= set(schemas or []) else every
+    return gr.CheckboxGroup(value=picked, info=schema_info(picked)), all_button(picked)
+
+
+def all_button(schemas):
+    """전체 선택 버튼 글자: 모두 골라져 있으면 '전체 해제'."""
+    every = available_schemas()
+    done = bool(every) and set(every) <= set(schemas or [])
+    return gr.Button("전체 해제" if done else "전체 선택")
 
 
 def core_tech_badge(core_tech: str | None) -> str:
@@ -728,7 +763,10 @@ def set_head(no: int, title: str, sub: str) -> str:
     return f"<div class='sethead'><span class='n'>{no}</span>{title}</div><div class='setsub'>{sub}</div>"
 
 
-def setup_next(core_tech):
+def setup_next(schemas, core_tech):
+    if not schemas:
+        gr.Warning("스키마를 1개 이상 선택해 주세요.")
+        return gr.Tabs(selected="setup")
     if core_tech is None:
         gr.Warning("국가핵심기술 탐지 여부(O/X)를 선택해 주세요.")
         return gr.Tabs(selected="setup")
@@ -849,21 +887,26 @@ DECISION_STYLE = {"민감": "background-color:#fdecec;color:#d8434b;font-weight:
 
 # 결과 표 열 폭: 모두 %로 지정(합 100%)해서 화면이 넓어지면 표도 꽉 차게 늘어난다.
 # (px 고정 폭을 섞으면 넓은 화면에서 오른쪽이 비거나 넘친다)
-RESULT_COL_WIDTHS = ["17%", "8%", "10%", "10%", "14%", "14%", "17%", "10%"]
+RESULT_COL_WIDTHS = ["7%", "15%", "8%", "9%", "9%", "14%", "14%", "16%", "8%"]   # 합 100%
 
 
-def result_table(full: pd.DataFrame, active: str | None):
-    """KPI 필터를 적용한 결과 표(색 포함)."""
-    cols = ["테이블명", "잠금 여부", "민감 여부", "검토", "민감 컬럼", "민감 행 조건", "고위험 유형", "신뢰도"]
-    if full.empty:
-        return pd.DataFrame(columns=cols)
-    df = full
+RESULT_COLS = ["스키마", "테이블명", "잠금 여부", "민감 여부", "검토", "민감 컬럼", "민감 행 조건", "고위험 유형", "신뢰도"]
+
+
+def filtered_results(full: pd.DataFrame, active: str | None) -> pd.DataFrame:
+    """KPI 카드 필터를 적용한 결과 (화면 표의 행 순서와 같다)."""
     if active == "review":
-        df = df[df["needs_review"] == "True"]
-    elif active:
-        df = df[df["decision"] == active]
-    view = pd.DataFrame({
-        "테이블명": df["table_name"],                           # 화면에는 스키마 없이 테이블명만
+        return full[full["needs_review"] == "True"]
+    if active:
+        return full[full["decision"] == active]
+    return full
+
+
+def result_view(df: pd.DataFrame) -> pd.DataFrame:
+    """화면 표에 보일 값 (색 입히기 전)."""
+    return pd.DataFrame({
+        "스키마": df["schema"],
+        "테이블명": df["table_name"],
         "잠금 여부": df["table_id"].map(lambda t: "🔒" if is_locked(t) else ""),
         "민감 여부": df["decision"].map(DECISION_LABEL).fillna(df["decision"]),
         "검토": df["needs_review"].map({"True": "검토 필요"}).fillna(""),
@@ -871,6 +914,13 @@ def result_table(full: pd.DataFrame, active: str | None):
         "고위험 유형": df["high_risk_tag"].str.replace("|", " · ", regex=False),
         "신뢰도": pd.to_numeric(df["confidence"], errors="coerce").round(2).astype(str).replace("nan", ""),
     }).reset_index(drop=True)
+
+
+def result_table(full: pd.DataFrame, active: str | None):
+    """KPI 필터를 적용한 결과 표(색 포함)."""
+    if full.empty:
+        return pd.DataFrame(columns=RESULT_COLS)
+    view = result_view(filtered_results(full, active))
     return (view.style
             .map(lambda v: DECISION_STYLE.get(v, ""), subset=["민감 여부"])
             .map(lambda v: "background-color:#fdf3e1;color:#c98111;font-weight:700" if v else "", subset=["검토"]))
@@ -932,7 +982,7 @@ def download_button(path):
     return gr.DownloadButton(f"⬇ 다운로드 ({file_size_label(path)})", value=str(path), interactive=True, size="sm")
 
 
-def run_pipeline(schema: str, model: str, effort: str, core_tech: bool):
+def run_pipeline(schema: list[str], model: str, effort: str, core_tech: bool):
     try:
         STATE.result_path = app.run(schema=schema, model=model, reasoning_effort=effort, core_tech=core_tech,
                                     on_stage=STATE.set_stage, on_detect=STATE.add_detect,
@@ -945,9 +995,14 @@ def run_pipeline(schema: str, model: str, effort: str, core_tech: bool):
 
 
 def start_run(schema, model, effort, core_tech):
-    """실행 버튼: 백그라운드에서 파이프라인을 돌리고, 1초마다 화면을 갱신한다."""
+    """실행 버튼: 백그라운드에서 파이프라인을 돌리고, 1초마다 화면을 갱신한다.
+
+    schema: STEP 0에서 고른 스키마 목록 (여러 개면 테이블을 합쳐 한 번에 돌리고 엑셀 1개로 저장)
+    """
     if STATE.running:
         raise gr.Error("이미 실행 중입니다.")
+    if not schema:
+        raise gr.Error("STEP 0에서 스키마를 1개 이상 선택해 주세요.")
     if core_tech is None:
         raise gr.Error("STEP 0에서 국가핵심기술 탐지 여부(O/X)를 선택해 주세요.")
     use_core_tech = core_tech == "O"
@@ -960,7 +1015,7 @@ def start_run(schema, model, effort, core_tech):
         load_settings(model=model, reasoning_effort=effort)   # .env의 LLM 연결 정보 확인
     except ValueError as e:
         raise gr.Error(str(e))
-    tables = load_tables(app.tables_file(schema))
+    tables = [t for s in schema for t in load_tables(app.tables_file(s))]   # 고른 스키마의 테이블을 합친다
     STATE.reset(total=len(tables), core_tech=use_core_tech)
     STATE.table_info = {t.table_id: t for t in tables}
     worker = threading.Thread(target=run_pipeline, args=(schema, model, effort, use_core_tech), daemon=True)
@@ -988,9 +1043,20 @@ def toggle_filter(key: str):
     return handler
 
 
-def on_select(full, shown, evt: gr.SelectData):
-    name = shown.iloc[evt.index[0]]["테이블명"]                    # 화면의 테이블명 → 결과의 table_id
-    table_id = full.loc[full["table_name"] == name, "table_id"].iloc[0]
+def on_select(full, active, evt: gr.SelectData):
+    """누른 행의 table_id를 찾는다.
+
+    여러 스키마를 함께 돌리면 테이블명이 같은 행이 있을 수 있어 테이블명만으로는 구분이 안 된다.
+    누른 행의 값 전체(row_value)와 같은 행을 찾고, 그래도 여러 개면 누른 위치(evt.index)를 쓴다.
+    """
+    rows = filtered_results(full, active).reset_index(drop=True)
+    view = result_view(rows).astype(str)
+    clicked = [str(v) for v in (evt.row_value or [])]
+    matches = [i for i in range(len(view)) if list(view.iloc[i]) == clicked] if clicked else []
+    position = evt.index[0]
+    if position not in matches:
+        position = matches[0] if matches else min(position, len(rows) - 1)
+    table_id = rows.loc[position, "table_id"]
     return gr.Column(visible=True), detail_html(full, table_id)
 
 
@@ -1005,13 +1071,15 @@ def build() -> gr.Blocks:
             # ── 0 분석 설정 ──
             with gr.Tab("분석 설정", id="setup") as setup_tab:
                 choices = schema_choices()
-                default = next((v for l, v in choices if "없음" not in l), app.SCHEMAS[0])
+                default = [next((v for l, v in choices if "없음" not in l), app.SCHEMAS[0])]   # 처음엔 파일이 있는 첫 스키마
                 with gr.Row(equal_height=False):
                     with gr.Column(scale=3):
                         with gr.Column(elem_classes="setcard"):
-                            gr.HTML(set_head(1, "분석 대상", "판정할 Data Lake 스키마를 고릅니다."))
-                            schema = gr.Radio(choices, value=default, label="스키마", info=schema_info(default),
-                                              elem_classes="chips")
+                            with gr.Row(equal_height=True):
+                                gr.HTML(set_head(1, "분석 대상", "판정할 Data Lake 스키마를 고릅니다. 여러 개를 고르면 한 번에 돌리고 결과 엑셀은 1개로 저장됩니다."))
+                                all_btn = gr.Button("전체 선택", size="sm", scale=0, min_width=90)
+                            schema = gr.CheckboxGroup(choices, value=default, label="스키마", info=schema_info(default),
+                                                      elem_classes="chips")
                         with gr.Column(elem_classes="setcard"):
                             gr.HTML(set_head(2, "LLM 설정", "추론 정도가 높을수록 판단이 꼼꼼하지만 오래 걸립니다."))
                             with gr.Row():
@@ -1030,11 +1098,13 @@ def build() -> gr.Blocks:
                     setup_next_btn = gr.Button("다음: 키워드 관리 →", variant="primary", size="sm", scale=0, min_width=160)
 
                 settings = [schema, model, effort, core_tech]
-                schema.input(lambda s: gr.Radio(info=schema_info(s)), schema, schema)
+                schema.input(lambda s: (gr.CheckboxGroup(info=schema_info(s)), all_button(s)), schema, [schema, all_btn])
+                all_btn.click(toggle_all_schemas, schema, [schema, all_btn])
                 for comp in settings:
                     comp.change(setup_summary, settings, summary)
-                setup_tab.select(lambda s: gr.Radio(choices=schema_choices(), value=s, info=schema_info(s)), schema, schema)
-                setup_next_btn.click(setup_next, core_tech, tabs)
+                setup_tab.select(lambda s: gr.CheckboxGroup(choices=schema_choices(), value=s, info=schema_info(s)),
+                                 schema, schema)
+                setup_next_btn.click(setup_next, [schema, core_tech], tabs)
 
             # ── 1 키워드 관리 ──
             # 국가핵심기술 O를 고르면 '국가핵심기술 키워드' 탭이 나타난다 (X면 일반 키워드만)
@@ -1134,7 +1204,7 @@ def build() -> gr.Blocks:
                 stop_btn.click(stop_run)
                 for btn, (key, _, _) in zip(kpis, KPI):
                     btn.click(toggle_filter(key), [full_result, active], [active, *kpis, preview, detail_col])
-                preview.select(on_select, [full_result, preview], [detail_col, detail])
+                preview.select(on_select, [full_result, active], [detail_col, detail])
                 close_btn.click(lambda: gr.Column(visible=False), None, detail_col)
     return demo
 
