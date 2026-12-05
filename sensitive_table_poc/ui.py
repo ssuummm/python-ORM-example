@@ -771,6 +771,8 @@ def load_result(path) -> pd.DataFrame:
     if not path:
         return pd.DataFrame()
     df = pd.read_excel(path, sheet_name="result", dtype=str).fillna("")
+    if "table_id" not in df.columns and {"schema", "table_name"} <= set(df.columns):   # 엑셀은 schema·table_name으로 나뉘어 있다
+        df.insert(0, "table_id", (df["schema"] + "." + df["table_name"]).str.strip("."))
     if "matched_keyword" in df.columns:          # 국가핵심기술 분기: 매칭 키워드 1개 = 1행 → 테이블별로 합친다
         df = merge_keyword_rows(df)
     return df
@@ -861,7 +863,7 @@ def result_table(full: pd.DataFrame, active: str | None):
     elif active:
         df = df[df["decision"] == active]
     view = pd.DataFrame({
-        "테이블명": df["table_id"],
+        "테이블명": df["table_id"].map(table_name_of),           # 화면에는 스키마 없이 테이블명만
         "잠금 여부": df["table_id"].map(lambda t: "🔒" if is_locked(t) else ""),
         "민감 여부": df["decision"].map(DECISION_LABEL).fillna(df["decision"]),
         "검토": df["needs_review"].map({"True": "검토 필요"}).fillna(""),
@@ -872,6 +874,11 @@ def result_table(full: pd.DataFrame, active: str | None):
     return (view.style
             .map(lambda v: DECISION_STYLE.get(v, ""), subset=["민감 여부"])
             .map(lambda v: "background-color:#fdf3e1;color:#c98111;font-weight:700" if v else "", subset=["검토"]))
+
+
+def table_name_of(table_id: str) -> str:
+    """'스키마.테이블명' → '테이블명' (첫 번째 '.' 뒤)."""
+    return table_id.split(".", 1)[-1]
 
 
 def is_locked(table_id: str) -> bool:
@@ -898,7 +905,7 @@ def detail_html(full: pd.DataFrame, table_id: str) -> str:
     meta = STATE.table_info.get(table_id)
     kor_name, source_table = (meta.table_kor_name, meta.source_table) if meta else ("", "")
     lock = " <span title='잠금 테이블'>🔒</span>" if is_locked(table_id) else ""
-    return (f"<h3 style='margin:0'>{html.escape(table_id)}{lock}</h3>"
+    return (f"<h3 style='margin:0'>{html.escape(table_name_of(table_id))}{lock}</h3>"
             f"<div class='muted'>{html.escape(kor_name) or '-'}</div>"
             f"<div class='muted'>원천: {html.escape(source_table) or '-'}</div>"
             f"<div style='display:grid;grid-template-columns:80px 1fr;gap:6px 10px;margin:12px 0 20px;font-size:13px'>"
@@ -987,7 +994,8 @@ def toggle_filter(key: str):
 
 
 def on_select(full, shown, evt: gr.SelectData):
-    table_id = shown.iloc[evt.index[0]]["테이블명"]
+    name = shown.iloc[evt.index[0]]["테이블명"]                    # 화면의 테이블명 → 결과의 table_id
+    table_id = next(t for t in full["table_id"] if table_name_of(t) == name)
     return gr.Column(visible=True), detail_html(full, table_id)
 
 
