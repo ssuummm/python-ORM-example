@@ -6,8 +6,7 @@
 [결과 읽는 법]
     1부터 None              → 테이블·컬럼 문제 (권한, 컬럼명 불일치)
     1·2는 되는데 3이 None   → 긴 IN 목록이 원인 → 제품 ID를 나눠 조회하도록 수정
-    2는 되는데 4가 None     → SET_VAR 힌트가 원인 → 힌트 제거
-    1~4는 되는데 5만 None   → 실제 쿼리 조합 문제 → 5번 SQL과 SDK 콘솔 메시지 확인
+    1~3은 되는데 4만 None   → 실제 쿼리 조합 문제 → 4번 SQL과 SDK 콘솔 메시지 확인
 """
 import sys
 from pathlib import Path
@@ -16,8 +15,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent / ".env")             # LAKEHOUSE_USER_ID / LAKEHOUSE_TOKEN
 from lakes.client import LakeHouse                                   # noqa: E402
-from src.core_tech import (CATALOG, HBM_PROD_QUERY, PLANNER_TIMEOUT_MS,  # noqa: E402
-                           build_exists_query, sql_in_list)
+from src.core_tech import CATALOG, HBM_PROD_QUERY, build_exists_query, sql_in_list  # noqa: E402
 
 
 def run(lh, label: str, sql: str) -> None:
@@ -44,12 +42,10 @@ def main() -> None:
 
     col = f"`{column}`"
     one, every = sql_in_list(set(ids[:1])), sql_in_list(set(ids))
-    hint = f"/*+ SET_VAR(new_planner_optimize_timeout={PLANNER_TIMEOUT_MS}) */ "
     run(lh, "1 기본 조회", f"SELECT {col} FROM {table} LIMIT 1")
     run(lh, "2 IN 1개", f"SELECT {col} FROM {table} WHERE {col} IN ({one}) LIMIT 1")
     run(lh, "3 IN 전체", f"SELECT {col} FROM {table} WHERE {col} IN ({every}) LIMIT 1")
-    run(lh, "4 힌트 + IN 1개", f"SELECT {hint}{col} FROM {table} WHERE {col} IN ({one}) LIMIT 1")
-    run(lh, "5 실제 탐지 쿼리", build_exists_query(table, [column], every))
+    run(lh, "4 실제 탐지 쿼리", build_exists_query(table, [column], every))
 
 
 if __name__ == "__main__":

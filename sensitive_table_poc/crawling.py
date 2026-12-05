@@ -79,27 +79,11 @@ DEFAULT_SCAN_LIMIT = 1_000_000  # 컬럼당 읽을 최대 행 수 (큰 테이블
 DEFAULT_SQL_CHUNK = 80          # SQL 1회에 묶을 컬럼 수
 DEFAULT_SQL_CONCURRENCY = 3     # 테이블 동시 조회 수
 
-# ### added: 2026.12.04 — 파티션 테이블 조회 설정
-# 파티션 범위가 넓고 SQL에 컬럼을 많이 묶으면, StarRocks가 SQL 실행 계획을 세우는 단계에서
-# 파티션 메타정보를 (UNION 갈래마다) 모두 읽느라 "planner use long time" 오류가 난다.
-PARTITION_RECENT = 3            # 최근 파티션 몇 개만 읽을지 (0 = 처음~마지막 전체)
-PARTITION_SQL_CHUNK = 10        # 파티션 조건이 붙은 SQL은 1회에 묶는 컬럼 수를 줄인다
-PLANNER_TIMEOUT_MS = 30_000     # 실행 계획 제한 시간 (StarRocks 기본 3000ms)
-
-
 # --------------------------------------------------------------------------
 # 작은 도우미
 # --------------------------------------------------------------------------
 def _log(message: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] {message}", flush=True)
-
-
-def _is_partition_error(message: str) -> bool:
-    """StarRocks 의 '파티션 컬럼이 where 절 조건에 들어가야 합니다' 오류인지.
-
-    ### added: 2026.12.04 — 이 오류가 나면 $PARTITIONS 로 파티션 범위를 찾아 WHERE 조건을 붙여 다시 조회한다.
-    """
-    return "파티션" in message and "where" in message.lower()
 
 
 def _is_permission_error(message: str) -> bool:
@@ -917,21 +901,17 @@ def _quote_table(table: str) -> str:
 
 
 def build_value_sql(table: str, columns: list[str], top_n: int = DEFAULT_TOP_N,
-                    scan_limit: int = DEFAULT_SCAN_LIMIT, where: str = "") -> str:
+                    scan_limit: int = DEFAULT_SCAN_LIMIT) -> str:
     """테이블의 여러 컬럼에 대해 컬럼별 고유값·빈도(상위 top_n개)를 한 번에 가져오는 SQL을 만든다.
 
     table      : "스키마.테이블명" (예: scm.scm_ddp_smpl_ship_req)
     columns    : 값을 가져올 컬럼명 목록
     top_n      : 컬럼당 가져올 최대 고유값 개수 (빈도 높은 순)
     scan_limit : 컬럼당 읽을 최대 행 수 (큰 테이블 부하 제한)
-    where      : 행을 읽을 때 붙일 조건 (예: 파티션 조건 "`mt` BETWEEN '202101' AND '202612'"). 없으면 빈 값
     """
     if not columns:
         raise ValueError("columns 가 비어 있습니다.")
     quoted_table = _quote_table(table)
-    where_sql = f" WHERE {where}" if where else ""        # ### added: 2026.12.04 — 파티션 테이블 재수집용
-    # 파티션 조건이 있으면 이 쿼리만 실행 계획 제한 시간을 늘린다 (세션 설정은 바꾸지 않음)
-    planner_hint = f"/*+ SET_VAR(new_planner_optimize_timeout={PLANNER_TIMEOUT_MS}) */ " if where else ""
     parts = []
     for col in columns:
         c = _quote_identifier(col)
@@ -939,13 +919,13 @@ def build_value_sql(table: str, columns: list[str], top_n: int = DEFAULT_TOP_N,
         # TRIM: 공백만 있는 값이 sample_value로 새는 것을 막는다.
         parts.append(
             f"    SELECT '{literal}' AS column_name, TRIM(CAST({c} AS VARCHAR(65533))) AS val, COUNT(*) AS cnt\n"
-            f"    FROM (SELECT {c} FROM {quoted_table}{where_sql} LIMIT {int(scan_limit)}) t\n"
+            f"    FROM (SELECT {c} FROM {quoted_table} LIMIT {int(scan_limit)}) t\n"
             f"    WHERE {c} IS NOT NULL AND TRIM(CAST({c} AS VARCHAR(65533))) <> ''\n"
             f"    GROUP BY {c}"
         )
     union_sql = "\n    UNION ALL\n".join(parts)
     return (
-        f"SELECT {planner_hint}column_name, SUBSTR(val, 1, 50) AS val, cnt\n"
+        "SELECT column_name, SUBSTR(val, 1, 50) AS val, cnt\n"
         "FROM (\n"
         "  SELECT column_name, val, cnt,\n"
         "         ROW_NUMBER() OVER (PARTITION BY column_name ORDER BY cnt DESC) AS rn\n"
@@ -1075,8 +1055,8 @@ class SampleValueCollector:
         return self._lakehouse
 
     # -- 조회 ---------------------------------------------------------------
-    def _execute(self, table: str, columns: list[str], where: str = "") -> list[dict]:
-        sql = build_value_sql(table, columns, self.top_n, self.scan_limit, where)
+    def _execute(self, table: str, columns: list[str]) -> list[dict]:
+        sql = build_value_sql(table, columns, self.top_n, self.scan_limit)
         with self._lock:
             df = self.lakehouse.execute_pd(query=sql, catalog=self.catalog)
         # ### modified: 2026.12.04 — SDK는 0행이면 빈 DataFrame, SQL 오류면 예외 대신 None을 돌려준다.
@@ -1087,7 +1067,7 @@ class SampleValueCollector:
             return []
         return df.to_dict("records")
 
-    def fetch_distinct_values(self, table: str, columns: list[str], where: str = ""
+    def fetch_distinct_values(self, table: str, columns: list[str]
                               ) -> tuple[dict[str, list[tuple[str, int]]], dict[str, str]]:
         """컬럼별 [(값, 빈도)] (빈도 내림차순)과 컬럼별 오류 메시지를 돌려준다.
 
@@ -1099,20 +1079,17 @@ class SampleValueCollector:
         self.lakehouse      # 접속 실패는 컬럼 오류로 삼키지 않고 그대로 올린다.
         values: dict[str, list[tuple[str, int]]] = {}
         errors: dict[str, str] = {}
-        chunk_size = min(self.chunk_size, PARTITION_SQL_CHUNK) if where else self.chunk_size
-        for i in range(0, len(columns), chunk_size):
-            chunk = columns[i:i + chunk_size]
+        for i in range(0, len(columns), self.chunk_size):
+            chunk = columns[i:i + self.chunk_size]
             try:
-                self._merge_rows(values, self._execute(table, chunk, where), chunk)
+                self._merge_rows(values, self._execute(table, chunk), chunk)
             except Exception as e:                                # noqa: BLE001
-                # 파티션 조건 오류는 테이블 전체에 해당하므로 컬럼 단위로 쪼개 재시도하지 않는다.
-                if len(chunk) == 1 or _is_partition_error(str(e)):
-                    for col in chunk:
-                        errors[col] = f"{type(e).__name__}: {str(e)[:200]}"
+                if len(chunk) == 1:
+                    errors[chunk[0]] = f"{type(e).__name__}: {str(e)[:200]}"
                     continue
                 for col in chunk:
                     try:
-                        self._merge_rows(values, self._execute(table, [col], where), [col])
+                        self._merge_rows(values, self._execute(table, [col]), [col])
                     except Exception as e2:                       # noqa: BLE001
                         errors[col] = f"{type(e2).__name__}: {str(e2)[:200]}"
 
@@ -1145,65 +1122,10 @@ class SampleValueCollector:
             merged[val] = merged.get(val, 0) + cnt
         return list(merged.items())
 
-    # -- 파티션 테이블 -------------------------------------------------------
-    # ### added: 2026.12.04
-    def partition_condition(self, table: str) -> str:
-        """{카탈로그}.{스키마}.{테이블}$PARTITIONS 에서 파티션 범위를 찾아 WHERE 조건을 만든다.
-
-        PARTITION_RECENT > 0 이면 최근 파티션 N개의 처음~마지막 값, 0 이면 전체 파티션의 처음~마지막 값.
-
-        partition_value 예: {"mt":"202108"} → `mt` BETWEEN '202108' AND '202611'
-        파티션 컬럼이 여러 개면 컬럼마다 조건을 만들어 AND 로 잇는다.
-        """
-        query = f"SELECT * FROM {self.catalog}.{table}$PARTITIONS ORDER BY partition_value"
-        with self._lock:
-            df = self.lakehouse.execute_pd(query=query, catalog=self.catalog)
-        if df is None or len(df) == 0 or "partition_value" not in df.columns:
-            raise ValueError("$PARTITIONS 에서 partition_value 를 찾지 못함")
-
-        values: dict[str, list[str]] = {}            # 파티션 컬럼 → 파티션 값 목록
-        for raw in df["partition_value"].dropna():
-            info = json.loads(raw) if isinstance(raw, str) else raw
-            for column, value in info.items():
-                if value is not None:
-                    values.setdefault(column, []).append(str(value))
-        if not values:
-            raise ValueError("partition_value 가 모두 비어 있음")
-
-        conditions = []
-        for column, vals in values.items():          # 처음 값 = 가장 작은 값, 마지막 값 = 가장 큰 값
-            order = (lambda v: int(v)) if all(v.isdigit() for v in vals) else str   # 숫자면 숫자 크기 순서로
-            vals = sorted(set(vals), key=order)
-            if PARTITION_RECENT > 0:                 # 최근 파티션 N개만 (계획 단계 부하·조회량 축소)
-                vals = vals[-PARTITION_RECENT:]
-            first = vals[0].replace("'", "''")
-            last = vals[-1].replace("'", "''")
-            conditions.append(f"{_quote_identifier(column)} BETWEEN '{first}' AND '{last}'")
-        return " AND ".join(conditions)
-
     # -- 공개 API -----------------------------------------------------------
-    def collect(self, table: str, columns: list[str], where: str = "") -> dict[str, ColumnSample]:
-        """테이블 1건의 컬럼별 sample_value를 만든다. where: 행 조건(파티션 조건 등, 없으면 빈 값)
-
-        ### modified: 2026.12.04 — 파티션 조건 오류가 난 컬럼은 $PARTITIONS 로 찾은
-        파티션 범위를 WHERE 조건으로 붙여 한 번 더 조회한다.
-        """
-        distinct, errors = self.fetch_distinct_values(table, columns, where)
-        failed = [c for c in columns if _is_partition_error(errors.get(c, ""))]
-        if failed and not where:
-            try:
-                where = self.partition_condition(table)
-            except Exception as e:                                 # noqa: BLE001
-                reason = f"파티션 조건 생성 실패: {type(e).__name__}: {str(e)[:150]}"
-                _log(f"  ✗ {table}: {reason}")
-                errors.update({c: reason for c in failed})
-            else:
-                _log(f"  {table}: 파티션 조건 필요 → {where} 로 다시 조회 (컬럼 {len(failed)}개)")
-                retry_values, retry_errors = self.fetch_distinct_values(table, failed, where)
-                distinct.update(retry_values)
-                for col in failed:                                 # 재조회 결과로 오류를 바꾼다
-                    errors.pop(col, None)
-                errors.update(retry_errors)
+    def collect(self, table: str, columns: list[str]) -> dict[str, ColumnSample]:
+        """테이블 1건의 컬럼별 sample_value를 만든다."""
+        distinct, errors = self.fetch_distinct_values(table, columns)
         samples: dict[str, ColumnSample] = {}
         for col in columns:
             vals = distinct.get(col, [])

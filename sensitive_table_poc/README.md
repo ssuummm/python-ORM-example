@@ -9,8 +9,6 @@
 app.py                      실행 진입점 (python app.py → 로컬 UI) + 파이프라인 run()
 ui.py                       Gradio UI: 0 분석 설정 · 1 키워드 관리 · 2 프롬프트 편집 · 3 실행 · 결과
 crawling.py                 Data Lake 카탈로그 크롤러 (컬럼정보 + 대표 값, 주소는 .env의 LAKE_BASE_URL)
-                            파티션 조건 필수 테이블은 $PARTITIONS의 처음~마지막 값으로 WHERE를 붙여 자동 재조회
-datalake_crawling_withpartition.py  partition_tables.txt에 적은 파티션 테이블만 대표 값 재수집
 src/
   config.py                 설정 (환경변수 + UI에서 고른 모델·추론 정도)
   models.py                 입력·LLM 출력·최종 결과 스키마 (pydantic)

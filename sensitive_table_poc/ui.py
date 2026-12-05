@@ -785,12 +785,15 @@ def merge_keyword_rows(df: pd.DataFrame) -> pd.DataFrame:
     for _, g in df.groupby("table_id", sort=False):
         kw = g[g["matched_keyword"] != ""]
         tags = dict.fromkeys(t for x in g["high_risk_tag"] for t in x.split("|") if t)
+        # 상세 패널의 고위험 유형 근거: 국가핵심기술 키워드의 분류 경로 (예: 국가핵심기술_반도체: HBM3E (반도체 > 메모리 > DRAM > HBM))
+        reasons = [f"국가핵심기술_{r.L1}: {r.matched_keyword} ({' > '.join(v for v in (r.L1, r.L2, r.L3, r.L4) if v)})"
+                   for r in kw.itertuples() if r.L1]
         rows.append({**g.iloc[0].to_dict(),
                      "sensitive_columns": join(g["sensitive_columns"]),
                      "row_conditions": join(g["row_conditions"]),
-                     "matched_keywords": join(kw["matched_keyword_id"] + ":" + kw["matched_keyword"]),
+                     "matched_keywords": join(kw["matched_keyword"]),
                      "high_risk_tag": "|".join(tags),
-                     "high_risk_tag_reason": join(g["high_risk_tag_reason"])})
+                     "high_risk_tag_reason": " | ".join(dict.fromkeys(reasons))})
     return pd.DataFrame(rows)
 
 
