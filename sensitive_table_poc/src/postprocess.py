@@ -149,6 +149,7 @@ def finalize(table: TableMeta, d: LLMDecision, kw_index: dict[str, Keyword],
 
     return TableResult(
         table_id=table.table_id, sys_cd=table.sys_cd,
+        schema_name=table.schema_name, table_name=table.table_name,
         decision=decision, sensitive_data=findings, non_sensitive_candidates=non_sens,
         decision_reason=d.decision_reason, confidence=d.confidence,
         needs_review=bool(review), review_reason=list(dict.fromkeys(review)),
