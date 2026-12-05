@@ -138,19 +138,6 @@ def core_tech_rows(r: dict) -> list[dict]:
     return rows
 
 
-def split_table_id(df: pd.DataFrame) -> pd.DataFrame:
-    """table_id(스키마.테이블명)를 첫 번째 '.' 기준으로 schema, table_name 두 열로 나눈다.
-
-    두 열은 table_id가 있던 자리에 들어가고, table_id 열은 엑셀에 남기지 않는다.
-    """
-    parts = df["table_id"].astype(str).str.split(".", n=1, expand=True).reindex(columns=[0, 1])
-    position = df.columns.get_loc("table_id")
-    df = df.drop(columns="table_id")
-    df.insert(position, "schema", parts[0].fillna(""))
-    df.insert(position + 1, "table_name", parts[1].fillna(""))
-    return df
-
-
 def write_summary(out_dir: Path, core_tech: bool = False, detections: list[dict] | None = None) -> Path:
     """results.jsonl을 검토용 엑셀 파일(result_MMDDHHMM.xlsx)로 저장한다.
 
@@ -166,14 +153,13 @@ def write_summary(out_dir: Path, core_tech: bool = False, detections: list[dict]
 
     timestamp = datetime.now().strftime("%m%d%H%M")   # 월·일·시·분, 예: 11181647
     path = out_dir / f"result_{timestamp}.xlsx"
-    with pd.ExcelWriter(path, engine="openpyxl") as xw:               # 모든 시트에서 table_id → schema, table_name
-        split_table_id(df).to_excel(xw, index=False, sheet_name="result")
+    with pd.ExcelWriter(path, engine="openpyxl") as xw:
+        df.to_excel(xw, index=False, sheet_name="result")
         if detections is not None:
-            detect_df = pd.DataFrame(detections, columns=DETECT_COLUMNS)
-            split_table_id(detect_df).to_excel(xw, index=False, sheet_name=DETECT_SHEET)
+            pd.DataFrame(detections, columns=DETECT_COLUMNS).to_excel(xw, index=False, sheet_name=DETECT_SHEET)
             errors = [{"stage": "국가핵심기술 탐지", "table_id": d["table_id"], "error": d["note"]}
                       for d in detections if d["status"] == FAILED]
             errors += [{"stage": "민감 판정", "table_id": r["table_id"], "error": r.get("error") or ""}
                        for r in results if r["decision"] == "error"]
-            split_table_id(pd.DataFrame(errors, columns=ERROR_COLUMNS)).to_excel(xw, index=False, sheet_name=ERROR_SHEET)
+            pd.DataFrame(errors, columns=ERROR_COLUMNS).to_excel(xw, index=False, sheet_name=ERROR_SHEET)
     return path
