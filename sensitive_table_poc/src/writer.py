@@ -49,9 +49,10 @@ SUMMARY_COLUMNS = ["table_id", "sys_cd", "decision", "decision_reason",
 # 국가핵심기술 탐지 O 분기의 결과 엑셀 열 순서: 매칭 키워드 1개 = 1행, 키워드마다 L1~L4를 붙인다
 CORE_TECH_COLUMNS = ["table_id", "sys_cd", "decision", "decision_reason",
                      "matched_keyword", "L1", "L2", "L3", "L4",
-                     "high_risk_tag",                           # 국가핵심기술 키워드: 국가핵심기술_{L1} / 일반 키워드로만 민감: LLM 태그
+                     "high_risk_tag", "high_risk_tag_reason",   # 국가핵심기술 키워드: 국가핵심기술_{L1} / 일반 키워드로만 민감: LLM 태그·이유
                      "sensitive_columns", "row_conditions",                    # 이 키워드로 민감 판정된 컬럼·행 조건
                      "confidence", "needs_review", "review_reason", "error"]
+CORE_TECH_TAG_REASON = "국가핵심기술 키워드 L1 매핑"     # 국가핵심기술 키워드 행의 high_risk_tag_reason (규칙 기반이라 고정 문구)
 DETECT_SHEET = "국가핵심기술_탐지"
 DETECT_COLUMNS = ["table_id", "prod_id_columns", "status", "found_prod_id", "note"]
 ERROR_SHEET = "에러_로그"
@@ -105,9 +106,9 @@ def core_tech_rows(r: dict) -> list[dict]:
     고위험 태그: 국가핵심기술 키워드 행은 국가핵심기술_{L1}.
     국가핵심기술 키워드 없이 민감인 테이블은 LLM이 고른 태그(테이블 단위)를 일반 키워드 행에 적는다.
     """
-    llm_tags = ""
+    llm_tags, llm_reasons = "", ""
     if not any(m.get("levels") for s in r.get("sensitive_data", []) for m in s["matched_keywords"]):
-        llm_tags = format_tags(r)[0]
+        llm_tags, llm_reasons = format_tags(r)
     base = {"table_id": r["table_id"], "sys_cd": r["sys_cd"], "decision": r["decision"],
             "decision_reason": r.get("decision_reason", ""), "confidence": r.get("confidence"),
             "needs_review": r.get("needs_review"), "review_reason": " | ".join(r.get("review_reason", [])),
@@ -122,15 +123,16 @@ def core_tech_rows(r: dict) -> list[dict]:
             if s["type"] == "row_condition" and s["row_condition"]:
                 k["conditions"].append(s["row_condition"])
     if not per_keyword:
-        return [{**base, "high_risk_tag": llm_tags}]
+        return [{**base, "high_risk_tag": llm_tags, "high_risk_tag_reason": llm_reasons}]
     rows = []
     for _, k in sorted(per_keyword.items()):           # keyword_id 순서 (id는 엑셀에 쓰지 않음)
         levels = (k["info"].get("levels") or []) + [""] * 4
         rows.append({**base,
                      "matched_keyword": k["info"]["keyword"],
                      "L1": levels[0], "L2": levels[1], "L3": levels[2], "L4": levels[3],
-                     # 국가핵심기술 키워드 → 국가핵심기술_{L1}, 일반 키워드 → LLM 태그
+                     # 국가핵심기술 키워드 → 국가핵심기술_{L1} + 고정 문구, 일반 키워드 → LLM 태그 + LLM 이유
                      "high_risk_tag": f"국가핵심기술_{levels[0]}" if levels[0] else llm_tags,
+                     "high_risk_tag_reason": CORE_TECH_TAG_REASON if levels[0] else llm_reasons,
                      "sensitive_columns": " | ".join(k["columns"]),
                      "row_conditions": " | ".join(k["conditions"])})
     return rows
