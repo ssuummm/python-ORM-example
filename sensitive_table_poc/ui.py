@@ -808,6 +808,8 @@ def run_config_html(schema, model, effort, core_tech) -> str:
 def stage_html() -> str:
     """진행 단계(준비 → [탐지] → 판정 → 엑셀 저장 → 완료) + 진행 막대. 탐지는 국가핵심기술 O일 때만."""
     names = ["준비", "국가핵심기술 탐지", "판정", "엑셀 저장", "완료"] if STATE.core_tech else ["준비", "판정", "엑셀 저장", "완료"]
+    if STATE.stage == "중단":                     # 멈춘 경우 마지막 칸을 '중단'으로
+        names[-1] = "중단"
     cur = names.index(STATE.stage) if STATE.stage in names else -1
     chips = "".join(
         f"<div style='flex:1;text-align:center;padding:6px 2px;border-radius:6px;font-size:12px;font-weight:700;"
@@ -815,7 +817,7 @@ def stage_html() -> str:
         f"color:{'#fff' if i == cur else '#1f9d6b' if i < cur else '#5b6577'}'>{'탐지' if n == '국가핵심기술 탐지' else n}</div>"
         for i, n in enumerate(names))
     done, total = STATE.counts["done"], max(STATE.total, 1)
-    pct = 100 if STATE.stage == "완료" else int(done / total * 100)
+    pct = 100 if STATE.stage in ("완료", "중단") else int(done / total * 100)
     elapsed = time.time() - STATE.started if STATE.started else 0
     stage_elapsed = time.time() - STATE.stage_started if STATE.stage_started else 0
     remain = stage_elapsed / done * (STATE.total - done) if done else 0
@@ -1015,7 +1017,7 @@ def run_pipeline(schema: list[str], model: str, effort: str, core_tech: bool):
         logging.exception("실행 실패")
     finally:
         STATE.running = False
-        STATE.stage = "완료"
+        STATE.stage = "중단" if STATE.stop_event.is_set() else "완료"   # 중지 버튼·LLM 시간 초과 연속이면 '중단'
 
 
 def start_run(schema, model, effort, core_tech):
@@ -1049,6 +1051,8 @@ def start_run(schema, model, effort, core_tech):
         yield stage_html(), "\n".join(STATE.logs), *kpi_buttons(STATE.counts, None), *keep
         time.sleep(1)
 
+    if STATE.stop_event.is_set():           # 중지 버튼 또는 LLM 시간 초과 연속으로 멈춤
+        gr.Warning("실행이 중단되어 그때까지의 결과만 저장했습니다. 사유는 실행 로그를 확인해 주세요.")
     full = load_result(STATE.result_path)
     yield (stage_html(), "\n".join(STATE.logs), *kpi_buttons(result_counts(full), None),
            full, None, tag_html(full), result_table(full, None), download_button(STATE.result_path))
@@ -1057,7 +1061,7 @@ def start_run(schema, model, effort, core_tech):
 def stop_run():
     if STATE.running:
         STATE.stop_event.set()
-        gr.Info("중지 요청됨: 처리 중인 테이블이 끝나면 멈추고, 그때까지의 결과를 엑셀로 저장합니다.")
+        gr.Info("중지 요청됨: 새 LLM 요청을 멈추고 지금까지의 결과를 바로 엑셀로 저장합니다.")
 
 
 def toggle_filter(key: str):

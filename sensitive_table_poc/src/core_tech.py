@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -43,8 +43,8 @@ HBM_PROD_QUERY = """
 """
 
 # 탐지 상태 (엑셀 '국가핵심기술_탐지' 시트에 그대로 쓰인다)
-FOUND = "포함"
-NOT_FOUND = "미포함"
+FOUND = "국가핵심기술(HBM) 포함"
+NOT_FOUND = "국가핵심기술(HBM) 미포함"
 NO_COLUMN = "제품 ID 컬럼 없음"
 LOCKED = "잠금 테이블 (조회 권한 없음)"
 FAILED = "조회 실패"
@@ -163,7 +163,7 @@ def detect_core_tech_tables(tables: list[TableMeta], on_progress=None, stop_even
     """모든 테이블의 국가핵심기술(HBM) 포함 여부를 탐지한다. 결과는 입력 테이블 순서대로.
 
     on_progress: 테이블 1건이 끝날 때마다 on_progress(DetectResult)를 호출 (UI 진행 표시용)
-    stop_event : threading.Event. 설정되면 아직 시작하지 않은 테이블은 취소한다
+    stop_event : threading.Event. 설정되면 시작 안 한 테이블은 취소하고, 진행 중인 조회는 기다리지 않고 바로 돌아간다
     """
     prod_ids = load_hbm_prod_ids()
     if not prod_ids:
@@ -173,18 +173,20 @@ def detect_core_tech_tables(tables: list[TableMeta], on_progress=None, stop_even
              len(prod_ids), len(in_lists), len(tables), DETECT_WORKERS)
 
     results: dict[str, DetectResult] = {}
-    with ThreadPoolExecutor(max_workers=DETECT_WORKERS) as ex:
-        futs = {ex.submit(detect_table, t, prod_ids, in_lists): t for t in tables}
-        for i, f in enumerate(as_completed(futs), 1):
-            r = f.result()
-            results[r.table_id] = r
-            log.info("[탐지 %d/%d] %-32s %s%s", i, len(tables), r.table_id, r.status,
-                     f" ({r.found_prod_id})" if r.found_prod_id else "")
-            if on_progress:
-                on_progress(r)
-            if stop_event is not None and stop_event.is_set():
-                for pending in futs:
-                    pending.cancel()
-                log.warning("사용자가 실행을 중지함: 탐지 %d/%d 후 중단", i, len(tables))
-                break
+    ex = ThreadPoolExecutor(max_workers=DETECT_WORKERS)
+    try:
+        pending = {ex.submit(detect_table, t, prod_ids, in_lists) for t in tables}
+        while pending and not (stop_event is not None and stop_event.is_set()):
+            finished, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)   # 1초마다 중지 여부 확인
+            for f in finished:
+                r = f.result()
+                results[r.table_id] = r
+                log.info("[탐지 %d/%d] %-32s %s%s", len(results), len(tables), r.table_id, r.status,
+                         f" ({r.found_prod_id})" if r.found_prod_id else "")
+                if on_progress:
+                    on_progress(r)
+        if pending:
+            log.warning("사용자가 실행을 중지함: 탐지 %d/%d 후 중단", len(results), len(tables))
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)   # 진행 중인 조회는 기다리지 않는다
     return [results[t.table_id] for t in tables if t.table_id in results]

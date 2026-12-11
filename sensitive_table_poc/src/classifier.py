@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pydantic import ValidationError
 
 from .config import Settings
-from .llm_client import LLMClient
+from .llm_client import LLMClient, RunStopped
 from .models import TABLE_TARGET, Keyword, KeywordHit, LLMDecision, TableMeta, TableResult
 from .parser import parse_decision
 from .postprocess import finalize, merge_decisions
@@ -84,6 +84,8 @@ class SensitiveTableClassifier:
             meta.update(chunks=len(prompts), retries=retries,
                         latency_ms=int((time.time() - t0) * 1000))
             return finalize(table, merge_decisions(decisions), kw_index, hits, self.s, meta)
+        except RunStopped:      # 실행 중단: 오류 결과로 만들지 않고 그대로 올린다 (이 테이블은 결과에서 빠짐)
+            raise
         except Exception as e:  # 한 테이블 실패가 전체 배치를 멈추지 않도록
             log.exception("판단 실패: %s", table.table_id)
             meta["latency_ms"] = int((time.time() - t0) * 1000)

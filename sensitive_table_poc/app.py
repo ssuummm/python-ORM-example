@@ -11,23 +11,25 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from src.classifier import SensitiveTableClassifier
 from src.tagger import HighRiskTagger, tag_core_tech
 from src.config import load_settings
 from src.core_tech import detect_core_tech_tables
-from src.llm_client import create_client
+from src.llm_client import RunGuard, RunStopped, create_client
 from src.loader import load_core_tech_keywords, load_keywords, load_tables
 from src.writer import ResultWriter, write_summary
 
 # ── 실행 설정 (필요하면 여기 값만 바꾼다) ──────────────────
 ROOT = Path(__file__).parent
-SCHEMAS = ["cim", "erp", "mmd", "pis", "scm", "hq1", "test"]   # 선택 가능한 스키마 (첫 번째가 기본값)
+SCHEMAS = ["scm", "mes", "cim", "erp", "mmd", "pis", "test"]   # 선택 가능한 스키마 (화면에 이 순서로 표시)
 KEYWORDS_FILE = ROOT / "data" / "keywords.txt"
-CORE_TECH_KEYWORDS_FILE = ROOT / "data" / "keywords_core_tech.txt"   # 국가핵심기술 탐지 O일 때만 사용
+CORE_TECH_KEYWORDS_FILE = ROOT / "data" / "keywords_core_tech.txt"
+MAX_CONSECUTIVE_TIMEOUTS = 7        # 테이블 이만큼이 연속으로 LLM 시간 초과로 끝나면 실행을 멈추고 지금까지의 결과를 저장   # 국가핵심기술 탐지 O일 때만 사용
 OUT_DIR = ROOT / "output"
 WORKERS = 4                     # 동시에 처리할 테이블 수
 
@@ -62,6 +64,12 @@ def load_run_keywords(core_tech: bool):
     return [k for k in keywords if k.sys_cd == "*"] + load_core_tech_keywords(CORE_TECH_KEYWORDS_FILE)
 
 
+def ended_by_timeout(r) -> bool:
+    """테이블 처리가 LLM 시간 초과 오류로 끝났는지 (민감 판정 오류, 또는 고위험 태깅 실패 사유)."""
+    texts = [r.error or ""] + list(r.review_reason)
+    return any("LLM 호출 시간 초과" in t for t in texts)      # llm_client.LLMTimeout의 메시지
+
+
 def run(schema=SCHEMAS[0], model: str | None = None, reasoning_effort: str | None = None,
         core_tech: bool = False, on_stage=None, on_detect=None, on_result=None, stop_event=None) -> Path | None:
     """파이프라인 전체 실행. 결과 엑셀 경로를 돌려준다.
@@ -77,7 +85,8 @@ def run(schema=SCHEMAS[0], model: str | None = None, reasoning_effort: str | Non
     on_stage  : 단계가 바뀔 때 on_stage(단계명, 대상 테이블 수)를 호출 (UI 진행 표시용)
     on_detect : 국가핵심기술 탐지가 테이블 1건 끝날 때마다 호출
     on_result : 민감 판정이 테이블 1건 끝날 때마다 호출
-    stop_event: threading.Event. 설정되면 아직 시작하지 않은 테이블은 취소하고 멈춘다
+    stop_event: threading.Event. 설정되면(중지 버튼) 새 LLM 요청을 보내지 않고, 지금까지 끝난 결과만 바로 엑셀로 저장한다
+    테이블 MAX_CONSECUTIVE_TIMEOUTS개가 연속으로 LLM 시간 초과로 끝나면 stop_event를 스스로 설정해 같은 방식으로 멈춘다
     """
     schemas = as_schema_list(schema)
     missing = [str(p) for p in input_files(schemas, core_tech) if not p.exists()]
@@ -103,7 +112,10 @@ def run(schema=SCHEMAS[0], model: str | None = None, reasoning_effort: str | Non
         if stop_event is not None and stop_event.is_set():
             tables = []                                          # 탐지 중에 중지했으면 판정은 건너뜀
 
+    stop_event = stop_event or threading.Event()
+    guard = RunGuard(stop_event, MAX_CONSECUTIVE_TIMEOUTS)       # 중지·시간 초과 테이블 연속 → 새 LLM 요청 차단
     client = create_client(s)
+    client.guard = guard
     classifier = SensitiveTableClassifier(keywords, s, client)   # 1단계: 민감 여부 판정
     tagger = HighRiskTagger(keywords, s, client)                 # 2단계: 고위험 유형 태깅 (LLM)
 
@@ -120,22 +132,35 @@ def run(schema=SCHEMAS[0], model: str | None = None, reasoning_effort: str | Non
     if on_stage:
         on_stage("판정", len(tables))
     counts: Counter = Counter()
-    with ResultWriter(OUT_DIR, append=False) as w, ThreadPoolExecutor(max_workers=WORKERS) as ex:
-        futs = {ex.submit(process_table, t): t for t in tables}
-        for i, f in enumerate(as_completed(futs), 1):
-            r = f.result()
-            w.write(r)
-            counts[r.decision] += 1
-            counts["needs_review"] += r.needs_review
-            logging.info("[%d/%d] %-32s %-13s conf=%.2f review=%s", i, len(tables),
-                         r.table_id, r.decision, r.confidence, r.needs_review)
-            if on_result:
-                on_result(r)
-            if stop_event is not None and stop_event.is_set():
-                for pending in futs:
-                    pending.cancel()        # 아직 시작하지 않은 테이블은 취소 (처리 중인 건은 끝까지 기다림)
-                logging.warning("사용자가 실행을 중지함: %d/%d 처리 후 중단", i, len(tables))
-                break
+    ex = ThreadPoolExecutor(max_workers=WORKERS)
+    try:
+        with ResultWriter(OUT_DIR, append=False) as w:
+            pending = {ex.submit(process_table, t) for t in tables}
+            done_count = 0
+            while pending and not stop_event.is_set():
+                # 1초마다 깨어나 중지 여부를 확인한다 (처리 중인 테이블이 끝나길 기다리지 않도록)
+                finished, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
+                for f in finished:
+                    try:
+                        r = f.result()
+                    except RunStopped:         # 중단 신호로 끝난 테이블은 결과에서 뺀다
+                        continue
+                    done_count += 1
+                    guard.record_table(timed_out=ended_by_timeout(r))   # 시간 초과로 끝난 테이블이 연속 N개면 중단
+                    w.write(r)
+                    counts[r.decision] += 1
+                    counts["needs_review"] += r.needs_review
+                    logging.info("[%d/%d] %-32s %-13s conf=%.2f review=%s", done_count, len(tables),
+                                 r.table_id, r.decision, r.confidence, r.needs_review)
+                    if on_result:
+                        on_result(r)
+            if stop_event.is_set():
+                logging.warning("실행 중단(%s): %d/%d 테이블까지의 결과를 저장합니다. 진행 중이던 테이블은 결과에서 빠집니다.",
+                                guard.reason or "사용자 중지", done_count, len(tables))
+    finally:
+        # 시작 안 한 테이블은 취소하고, 진행 중인 테이블은 기다리지 않는다
+        # (이미 보낸 요청의 응답만 받고 끝나며, 그 뒤 새 LLM 요청은 guard가 막는다)
+        ex.shutdown(wait=False, cancel_futures=True)
     if on_stage:
         on_stage("엑셀 저장", len(tables))
     summary = write_summary(OUT_DIR, core_tech=core_tech, detections=detections)

@@ -14,7 +14,7 @@ from itertools import chain
 from pydantic import BaseModel, Field, ValidationError
 
 from .config import Settings
-from .llm_client import LLMClient
+from .llm_client import LLMClient, RunStopped
 from .models import HighRiskTag, Keyword, TableMeta, TableResult
 from .parser import extract_json
 from .prompt import PROMPT_DIR
@@ -75,6 +75,8 @@ class HighRiskTagger:
             result.high_risk_tags = self.tag(table, result, self.kw_index)
             if not result.high_risk_tags:
                 result.review_reason.append("고위험 유형 미매핑")
+        except RunStopped:       # 실행 중단은 그대로 올린다
+            raise
         except Exception as e:
             log.warning("태그 매핑 실패: %s (%s)", table.table_id, e)
             result.review_reason.append(f"고위험 유형 태그 매핑 실패: {e}")
