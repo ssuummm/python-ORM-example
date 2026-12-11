@@ -12,6 +12,7 @@ import logging
 import shutil
 import threading
 import time
+import warnings
 from collections import Counter, deque
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,11 +26,14 @@ from src.config import load_settings
 from src.loader import count_tables, load_tables, read_txt
 from src.prompt import PROMPT_DIR
 
+# 키워드 표는 편집 가능한 표에 행 색(Styler)을 넘긴다. Gradio가 경고를 띄우지만 색은 정상 표시되므로 이 경고만 숨긴다.
+warnings.filterwarnings("ignore", message="Cannot display Styler object in interactive mode")
+
 KEYWORDS_FILE = app.KEYWORDS_FILE
 PROMPT_FILES = {"system": PROMPT_DIR / "system_prompt.md", "tag": PROMPT_DIR / "tag_prompt.md"}
 PROMPT_TITLES = {"system": "민감 판정 프롬프트", "tag": "고위험 태그 프롬프트"}
-MODELS = ["HCP-LLM-Latest", "HCP-Medium-Latest", "HCP-Small-Latest"]   # 첫 번째가 기본값
-REASONING_EFFORTS = ["low", "medium", "high", "xhigh"]
+MODELS = ["HCP-Big-Latest", "HCP-LLM-Latest", "HCP-Medium-Latest", "HCP-Small-Latest"]   # 첫 번째가 기본값
+REASONING_EFFORTS = ["low", "high", "xhigh", "max"]
 DEFAULT_EFFORT = "high"
 TAG_COLORS = {"재무성과": "#d8434b", "영업기밀": "#e98b3a", "사업계획": "#2f5bea",
               "기술노하우": "#7a5af0", "전략제품": "#1f9d6b"}
