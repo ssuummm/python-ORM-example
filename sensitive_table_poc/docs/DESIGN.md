@@ -141,9 +141,9 @@ LLM에게 맡길수록 흔들리는 값은 코드가 결정한다.
 - confidence < 0.7 → 검토 대상
 
 ## 4. 결과 확인 방법 (정답셋 없이)
-- `--provider mock`은 규칙 기반 매칭 결과만 돌려준다. 같은 테이블을 LLM으로 돌린 `summary.csv`와 나란히 보면, LLM이 걸러낸 오탐과 새로 잡은 항목을 확인할 수 있다.
-  - 샘플에서 규칙 기반이 잘못 잡는 예: `PAY_YM`(급여 지급년월), `COST_CENTER_CD`, `CODE_GRP_ID`(값 `CUST_TYPE`), `PWD_CHG_DT`
-  - 규칙 기반이 놓치는 예: `PARAM_VAL`(레시피 설정값, 키워드 표현 없음)
+- 결과의 `matched_keywords`(사전 매칭)와 LLM 판정을 나란히 보면, LLM이 걸러낸 오탐과 새로 잡은 항목을 확인할 수 있다.
+  - 규칙 기반 매칭이 잘못 잡기 쉬운 예: `PAY_YM`(급여 지급년월), `COST_CENTER_CD`, `CODE_GRP_ID`(값 `CUST_TYPE`), `PWD_CHG_DT`
+  - 규칙 기반 매칭이 놓치기 쉬운 예: `PARAM_VAL`(레시피 설정값, 키워드 표현 없음)
 - 검토는 `needs_review=true` 건부터 본다. 검토 결과가 쌓이면 이후 정량 평가용 정답셋으로 활용할 수 있다.
 
 ## 5. 확인 필요 사항

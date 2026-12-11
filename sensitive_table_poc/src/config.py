@@ -19,7 +19,7 @@ ENV_FILE = Path(__file__).resolve().parent.parent / ".env"   # sensitive_table_p
 @dataclass
 class Settings:
     # --- LLM 연결 ---
-    provider: str = "mock"          # mock | openai | anthropic
+    provider: str = "openai"        # openai | anthropic
     base_url: str = ""              # openai: 사내 LLM Gateway(OpenAI 호환) 주소. 예: https://llm-gw.internal/v1
     api_key: str = ""
     model: str = ""

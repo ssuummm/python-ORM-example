@@ -2,7 +2,6 @@
 
 - openai    : OpenAI 호환 /chat/completions (사내 LLM Gateway, vLLM, Azure 프록시 등)
 - anthropic : Anthropic Messages API
-- mock      : 규칙 기반 가짜 응답. LLM 없이 파이프라인을 점검하기 위한 용도이며 판단 품질과 무관
 """
 from __future__ import annotations
 
@@ -10,13 +9,11 @@ import json
 import threading
 import time
 from abc import ABC, abstractmethod
-from collections import defaultdict
 from typing import Any
 
 import requests
 
 from .config import Settings
-from .models import TABLE_TARGET
 
 
 class LLMError(RuntimeError):
@@ -158,44 +155,8 @@ class AnthropicClient(LLMClient):
             raise LLMError(f"예상치 못한 응답 형식: {json.dumps(data)[:300]}") from e
 
 
-class MockClient(LLMClient):
-    """사전 매칭 결과를 그대로 민감 판정으로 돌려주는 가짜 LLM (오프라인 테스트용)."""
-    name = "mock"
-
-    def complete(self, system, user, context=None):
-        if self.guard:
-            self.guard.check()
-        ctx = context or {}
-        if ctx.get("task") == "tag":    # 태그 LLM 자리: 오프라인 테스트용 고정 응답
-            return json.dumps({"high_risk_tags": []}, ensure_ascii=False)
-        groups = defaultdict(list)
-        for h in ctx.get("hits", []):
-            if h.target != TABLE_TARGET:
-                groups[h.target].append(h)
-        items = []
-        for col, hs in groups.items():
-            fields = sorted({h.field for h in hs})
-            strong = any(f in ("column_desc", "std_term") for f in fields)
-            items.append({
-                "type": "column", "column_name": col,
-                "matched_keyword_ids": sorted({h.keyword_id for h in hs}),
-                "evidence": fields,
-                "reason": "[MOCK] 규칙 기반 키워드 매칭 결과",
-                "confidence": 0.85 if strong else 0.6,
-            })
-        return json.dumps({
-            "decision": "sensitive" if items else "non-sensitive",
-            "sensitive_data": items,
-            "non_sensitive_candidates": [],
-            "decision_reason": "[MOCK] 실제 LLM 판단이 아닌 사전 매칭 결과입니다.",
-            "confidence": 0.75 if items else 0.6,
-            "needs_review": False,
-            "review_reason": "",
-        }, ensure_ascii=False)
-
-
 def create_client(settings: Settings) -> LLMClient:
-    clients = {"openai": OpenAICompatibleClient, "anthropic": AnthropicClient, "mock": MockClient}
+    clients = {"openai": OpenAICompatibleClient, "anthropic": AnthropicClient}
     if settings.provider not in clients:
         raise ValueError(f"알 수 없는 provider: {settings.provider} ({', '.join(clients)})")
     return clients[settings.provider](settings)
