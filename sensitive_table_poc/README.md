@@ -19,7 +19,7 @@ src/
   prompts/system_prompt.md  민감 판정 프롬프트
   prompts/user_prompt.md    테이블별 사용자 프롬프트 틀
   prompts/tag_prompt.md     고위험 유형 태그 프롬프트
-  llm_client.py             openai(OpenAI 호환 Gateway) / anthropic
+  llm_client.py             openai(OpenAI 호환 Gateway) 호출
   parser.py                 응답 JSON 추출·검증
   classifier.py             테이블 1건 처리 (재시도 포함)
   postprocess.py            병합·환각 제거·row 조건 검증·검토 대상 판정
@@ -42,7 +42,7 @@ python app.py        # 브라우저에 UI가 열린다
 | 항목 | 기본값 | 설명 |
 |---|---|---|
 | LLM_BASE_URL, LLM_API_KEY | - | **필수.** 없으면 실행하지 않는다 |
-| LLM_PROVIDER | openai | openai / anthropic |
+| LLM_PROVIDER | openai | openai (사내 OpenAI 호환 Gateway) |
 | LLM_MODEL | - | 기본 모델 (UI에서 선택 가능) |
 | LLM_TIMEOUT_SEC | 120 | LLM 응답 대기 시간(초) |
 | LLM_JSON_MODE | true | Gateway가 `response_format` 미지원이면 false |

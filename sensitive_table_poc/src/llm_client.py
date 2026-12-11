@@ -1,7 +1,6 @@
 """LLM 클라이언트.
 
 - openai    : OpenAI 호환 /chat/completions (사내 LLM Gateway, vLLM, Azure 프록시 등)
-- anthropic : Anthropic Messages API
 """
 from __future__ import annotations
 
@@ -131,32 +130,8 @@ class OpenAICompatibleClient(LLMClient):
             raise LLMError(f"예상치 못한 응답 형식: {json.dumps(data)[:300]}") from e
 
 
-class AnthropicClient(LLMClient):
-    name = "anthropic"
-
-    def complete(self, system, user, context=None):
-        if not (self.s.api_key and self.s.model):
-            raise LLMError("LLM_API_KEY, LLM_MODEL 환경변수를 설정하세요.")
-        base = (self.s.base_url or "https://api.anthropic.com").rstrip("/")
-        body = {
-            "model": self.s.model,
-            "max_tokens": self.s.max_tokens,
-            "temperature": self.s.temperature,
-            # 전사 키워드가 들어간 시스템 프롬프트는 모든 테이블에서 동일 → 캐싱
-            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            "messages": [{"role": "user", "content": user}],
-        }
-        headers = {"x-api-key": self.s.api_key, "anthropic-version": "2023-06-01",
-                   "content-type": "application/json"}
-        data = self._post(base + "/v1/messages", headers, body)
-        try:
-            return "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
-        except (KeyError, TypeError) as e:
-            raise LLMError(f"예상치 못한 응답 형식: {json.dumps(data)[:300]}") from e
-
-
 def create_client(settings: Settings) -> LLMClient:
-    clients = {"openai": OpenAICompatibleClient, "anthropic": AnthropicClient}
+    clients = {"openai": OpenAICompatibleClient}
     if settings.provider not in clients:
         raise ValueError(f"알 수 없는 provider: {settings.provider} ({', '.join(clients)})")
     return clients[settings.provider](settings)
