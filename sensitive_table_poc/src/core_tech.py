@@ -55,6 +55,7 @@ class DetectResult:
     table_id: str
     schema_name: str = ""            # 크롤링 결과의 스키마 (엑셀 schema 열)
     table_name: str = ""             # 크롤링 결과의 테이블명(물리) (엑셀 table_name 열)
+    table_kor_name: str = ""         # 크롤링 결과의 테이블한글명 (엑셀 table_korean_name 열)
     prod_id_columns: list[str] = field(default_factory=list)
     status: str = NOT_FOUND
     found_prod_id: str = ""          # 처음 발견한 HBM 제품 ID 1개 (근거 확인용)
@@ -66,6 +67,7 @@ class DetectResult:
 
     def to_row(self) -> dict:
         return {"table_id": self.table_id, "schema": self.schema_name, "table_name": self.table_name,
+                "table_korean_name": self.table_kor_name,
                 "prod_id_columns": ", ".join(self.prod_id_columns),
                 "status": self.status, "found_prod_id": self.found_prod_id, "note": self.note}
 
@@ -132,6 +134,7 @@ def first_hbm_id(df: pd.DataFrame, prod_ids: set[str]) -> str:
 
 def detect_table(table: TableMeta, prod_ids: set[str], in_lists: list[str]) -> DetectResult:
     r = DetectResult(table_id=table.table_id, schema_name=table.schema_name, table_name=table.table_name,
+                     table_kor_name=table.table_kor_name,
                      prod_id_columns=find_prod_id_columns(table))
     if not r.prod_id_columns:
         r.status = NO_COLUMN

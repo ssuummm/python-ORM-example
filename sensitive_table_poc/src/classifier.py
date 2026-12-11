@@ -70,7 +70,7 @@ class SensitiveTableClassifier:
             meta["dropped_columns"] = dropped
         if not table.columns:                                # 판단할 컬럼이 하나도 없으면 LLM을 부르지 않는다
             return TableResult(table_id=table.table_id, sys_cd=table.sys_cd,
-                               schema_name=table.schema_name, table_name=table.table_name,
+                               schema_name=table.schema_name, table_name=table.table_name, table_kor_name=table.table_kor_name,
                                decision="non-sensitive",
                                decision_reason="모든 컬럼에 대표 값이 없어(데이터 미적재) 판단할 컬럼이 없습니다.",
                                confidence=1.0, meta=meta)
@@ -88,7 +88,7 @@ class SensitiveTableClassifier:
             log.exception("판단 실패: %s", table.table_id)
             meta["latency_ms"] = int((time.time() - t0) * 1000)
             return TableResult(table_id=table.table_id, sys_cd=table.sys_cd,
-                               schema_name=table.schema_name, table_name=table.table_name,
+                               schema_name=table.schema_name, table_name=table.table_name, table_kor_name=table.table_kor_name,
                                decision="error", needs_review=True,
                                review_reason=["처리 오류"], prefilter_hit_count=len(hits),
                                meta=meta, error=f"{type(e).__name__}: {e}")

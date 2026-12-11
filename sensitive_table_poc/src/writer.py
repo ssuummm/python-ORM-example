@@ -40,23 +40,23 @@ def format_tags(result: dict) -> tuple[str, str]:
 
 
 # 결과 엑셀의 열 순서 (A열부터)
-SUMMARY_COLUMNS = ["schema", "table_name", "sys_cd", "decision", "decision_reason",
+SUMMARY_COLUMNS = ["schema", "table_name", "table_korean_name", "sys_cd", "decision", "decision_reason",
                    "sensitive_columns", "row_conditions", "matched_keywords",
                    "high_risk_tag", "high_risk_tag_reason",                    # tagger 결과
                    "confidence", "needs_review", "review_reason", "error"]
 
 
 # 국가핵심기술 탐지 O 분기의 결과 엑셀 열 순서: 매칭 키워드 1개 = 1행, 키워드마다 L1~L4를 붙인다
-CORE_TECH_COLUMNS = ["schema", "table_name", "sys_cd", "decision", "decision_reason",
+CORE_TECH_COLUMNS = ["schema", "table_name", "table_korean_name", "sys_cd", "decision", "decision_reason",
                      "matched_keyword", "L1", "L2", "L3", "L4",
                      "high_risk_tag", "high_risk_tag_reason",   # 국가핵심기술 키워드: 국가핵심기술_{L1} / 일반 키워드로만 민감: LLM 태그·이유
                      "sensitive_columns", "row_conditions",                    # 이 키워드로 민감 판정된 컬럼·행 조건
                      "confidence", "needs_review", "review_reason", "error"]
 CORE_TECH_TAG_REASON = "국가핵심기술 키워드 L1 매핑"     # 국가핵심기술 키워드 행의 high_risk_tag_reason (규칙 기반이라 고정 문구)
 DETECT_SHEET = "국가핵심기술_탐지"
-DETECT_COLUMNS = ["schema", "table_name", "prod_id_columns", "status", "found_prod_id", "note"]
+DETECT_COLUMNS = ["schema", "table_name", "table_korean_name", "prod_id_columns", "status", "found_prod_id", "note"]
 ERROR_SHEET = "에러_로그"
-ERROR_COLUMNS = ["stage", "schema", "table_name", "error"]
+ERROR_COLUMNS = ["stage", "schema", "table_name", "table_korean_name", "error"]
 
 
 def read_results(out_dir: Path) -> list[dict]:
@@ -79,8 +79,9 @@ def finding_columns(findings: list[dict]) -> list[str]:
 
 
 def table_names(r: dict) -> dict:
-    """엑셀의 schema, table_name 열 값: 크롤링 결과의 스키마 · 테이블명(물리) 그대로."""
-    return {"schema": r.get("schema_name", ""), "table_name": r.get("table_name") or r["table_id"]}
+    """엑셀의 schema, table_name, table_korean_name 열 값: 크롤링 결과의 스키마 · 테이블명(물리) · 테이블한글명 그대로."""
+    return {"schema": r.get("schema_name", ""), "table_name": r.get("table_name") or r["table_id"],
+            "table_korean_name": r.get("table_kor_name", "")}
 
 
 def summary_row(r: dict) -> dict:
@@ -163,6 +164,7 @@ def write_summary(out_dir: Path, core_tech: bool = False, detections: list[dict]
         if detections is not None:
             pd.DataFrame(detections, columns=DETECT_COLUMNS).to_excel(xw, index=False, sheet_name=DETECT_SHEET)
             errors = [{"stage": "국가핵심기술 탐지", "schema": d["schema"], "table_name": d["table_name"],
+                       "table_korean_name": d["table_korean_name"],
                        "error": d["note"]} for d in detections if d["status"] == FAILED]
             errors += [{"stage": "민감 판정", **table_names(r), "error": r.get("error") or ""}
                        for r in results if r["decision"] == "error"]

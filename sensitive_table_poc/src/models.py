@@ -148,6 +148,7 @@ class TableResult(BaseModel):
     sys_cd: str
     schema_name: str = ""          # 크롤링 결과의 스키마 (엑셀 schema 열)
     table_name: str = ""           # 크롤링 결과의 테이블명(물리) (엑셀 table_name 열)
+    table_kor_name: str = ""       # 크롤링 결과의 테이블한글명 (엑셀 table_korean_name 열)
     decision: Literal["sensitive", "non-sensitive", "error"]
     sensitive_data: list[SensitiveFinding] = Field(default_factory=list)
     non_sensitive_candidates: list[CandidateNote] = Field(default_factory=list)
