@@ -119,6 +119,21 @@ th{background:#f7f8fb!important;color:#4b5565!important}
 .kw-tablebar button{pointer-events:auto}
 .section-title{font-size:20px;font-weight:800;color:#1b2333;padding:4px 2px}
 #close-detail{align-self:flex-end}
+/* STEP 0: 스키마 선택 (제목 / 안내 문구 ······ 전체 선택 / 칩) */
+.schemagroup{gap:6px!important;padding:0 14px 0 15px!important}   /* 간격을 좁게, 좌우는 카드 제목과 맞춤 */
+.schemagroup .html-container{padding:0!important}
+.fieldlabel{display:block;font-size:14px;font-weight:700;color:#1b2333;line-height:20px}
+.schemabar{align-items:center!important;justify-content:space-between!important;flex-wrap:nowrap!important;
+  gap:12px!important;margin:0 0 4px!important;padding:0!important;min-height:0!important}
+.schemabar > *{flex:0 0 auto!important;min-width:0!important;width:auto!important}
+.schemabar > *:first-child{flex:1 1 auto!important}         /* 안내 문구가 남는 폭을 차지 → 버튼은 오른쪽 끝 */
+.schemanote{font-size:12.5px;color:#8a93a5}
+.schemanote.warn{color:#c98111}                             /* 아무것도 고르지 않았을 때 */
+.schemagroup .chips{padding:0!important}
+.minichip{flex:0 0 auto!important;min-width:0!important;width:auto!important;height:24px!important;padding:0 10px!important;
+  font-size:12px!important;font-weight:600!important;border-radius:999px!important;border:1px solid #d5dae3!important;
+  background:#fff!important;color:#4b5565!important;box-shadow:none!important;line-height:22px!important}
+.minichip:hover{border-color:#4f46e5!important;color:#4338ca!important}
 /* STEP 0: 설정 카드 */
 .setcard{background:#fff;border:1px solid #e3e7ef;border-radius:12px;padding:18px 20px!important}
 .sethead{font-size:15px;font-weight:800;color:#1b2333;margin-bottom:2px}
@@ -703,11 +718,16 @@ def available_schemas() -> list[str]:
     return [s for s in app.SCHEMAS if app.tables_file(s).exists()]
 
 
+def schema_info_html(schemas) -> str:
+    """스키마 제목 아래 안내 문구 (고른 스키마 수 · 테이블 수). 아무것도 안 고르면 주황색으로."""
+    return f"<span class='schemanote{'' if schemas else ' warn'}'>{html.escape(schema_info(schemas))}</span>"
+
+
 def toggle_all_schemas(schemas):
     """전체 선택 버튼: 파일이 있는 스키마를 모두 고른다. 이미 모두 골라져 있으면 모두 해제한다."""
     every = available_schemas()
     picked = [] if every and set(every) <= set(schemas or []) else every
-    return gr.CheckboxGroup(value=picked, info=schema_info(picked)), all_button(picked)
+    return gr.CheckboxGroup(value=picked), schema_info_html(picked), all_button(picked)
 
 
 def all_button(schemas):
@@ -1071,15 +1091,21 @@ def build() -> gr.Blocks:
             # ── 0 분석 설정 ──
             with gr.Tab("분석 설정", id="setup") as setup_tab:
                 choices = schema_choices()
-                default = [next((v for l, v in choices if "없음" not in l), app.SCHEMAS[0])]   # 처음엔 파일이 있는 첫 스키마
+                default = []                    # 처음엔 아무 스키마도 고르지 않은 상태 (직접 고르거나 전체 선택)
                 with gr.Row(equal_height=False):
                     with gr.Column(scale=3):
                         with gr.Column(elem_classes="setcard"):
-                            with gr.Row(equal_height=True):
-                                gr.HTML(set_head(1, "분석 대상", "판정할 Data Lake 스키마를 고릅니다. 여러 개를 고르면 한 번에 돌리고 결과 엑셀은 1개로 저장됩니다."))
-                                all_btn = gr.Button("전체 선택", size="sm", scale=0, min_width=90)
-                            schema = gr.CheckboxGroup(choices, value=default, label="스키마", info=schema_info(default),
-                                                      elem_classes="chips")
+                            gr.HTML(set_head(1, "분석 대상", "판정할 Data Lake 스키마를 고릅니다. 여러 개를 고르면 한 번에 돌리고 결과 엑셀은 1개로 저장됩니다."))
+                            # 스키마
+                            # 스키마를 1개 이상 고르세요 ············ [전체 선택]
+                            # (cim) (erp) (mes) ...
+                            with gr.Column(elem_classes="schemagroup"):
+                                gr.HTML("<span class='fieldlabel'>스키마</span>", container=False, padding=False)
+                                with gr.Row(elem_classes="schemabar"):
+                                    schema_note = gr.HTML(schema_info_html(default), container=False, padding=False)
+                                    all_btn = gr.Button("전체 선택", size="sm", scale=0, min_width=0, elem_classes="minichip")
+                                schema = gr.CheckboxGroup(choices, value=default, show_label=False, container=False,
+                                                          elem_classes="chips")
                         with gr.Column(elem_classes="setcard"):
                             gr.HTML(set_head(2, "LLM 설정", "추론 정도가 높을수록 판단이 꼼꼼하지만 오래 걸립니다."))
                             with gr.Row():
@@ -1098,12 +1124,12 @@ def build() -> gr.Blocks:
                     setup_next_btn = gr.Button("다음: 키워드 관리 →", variant="primary", size="sm", scale=0, min_width=160)
 
                 settings = [schema, model, effort, core_tech]
-                schema.input(lambda s: (gr.CheckboxGroup(info=schema_info(s)), all_button(s)), schema, [schema, all_btn])
-                all_btn.click(toggle_all_schemas, schema, [schema, all_btn])
+                schema.input(lambda s: (schema_info_html(s), all_button(s)), schema, [schema_note, all_btn])
+                all_btn.click(toggle_all_schemas, schema, [schema, schema_note, all_btn])
                 for comp in settings:
                     comp.change(setup_summary, settings, summary)
-                setup_tab.select(lambda s: gr.CheckboxGroup(choices=schema_choices(), value=s, info=schema_info(s)),
-                                 schema, schema)
+                setup_tab.select(lambda s: (gr.CheckboxGroup(choices=schema_choices(), value=s), schema_info_html(s)),
+                                 schema, [schema, schema_note])
                 setup_next_btn.click(setup_next, [schema, core_tech], tabs)
 
             # ── 1 키워드 관리 ──
