@@ -55,13 +55,15 @@ def input_files(schemas, core_tech: bool) -> list[Path]:
 def load_run_keywords(core_tech: bool):
     """민감 판정에 쓸 키워드.
 
-    - 국가핵심기술 탐지 X: keywords.txt 전체 (테이블 시스템별로 classifier가 다시 거른다)
-    - 국가핵심기술 탐지 O: keywords.txt 중 sys_cd가 "*"인 것 + keywords_core_tech.txt 전체
+    - 국가핵심기술 탐지 X: keywords.txt 전체
+    - 국가핵심기술 탐지 O: keywords.txt 전체 + keywords_core_tech.txt 전체
+    두 경우 모두 테이블마다 classifier가 다시 거른다: keywords.txt는 sys_cd가 "*"(전사 공통)이거나
+    그 테이블의 시스템코드(크롤링 결과의 시스템코드)와 같은 키워드만 쓰고, 국가핵심기술 키워드는 항상 쓴다(sys_cd="*").
     """
     keywords = load_keywords(KEYWORDS_FILE)
     if not core_tech:
         return keywords
-    return [k for k in keywords if k.sys_cd == "*"] + load_core_tech_keywords(CORE_TECH_KEYWORDS_FILE)
+    return keywords + load_core_tech_keywords(CORE_TECH_KEYWORDS_FILE)
 
 
 def ended_by_timeout(r) -> bool:

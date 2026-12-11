@@ -71,7 +71,7 @@ python app.py        # 브라우저에 UI가 열린다
 ## 국가핵심기술 탐지 (STEP 0에서 O 선택)
 1. HBM 제품 ID 목록을 한 번 조회 (`src/core_tech.py`의 `HBM_PROD_QUERY`)
 2. 크롤링 결과에서 컬럼명에 `prod_id`가 들어간 컬럼을 찾고, 그 값에 HBM 제품 ID가 있는지 테이블마다 조회 (LIMIT 1)
-3. 포함된 테이블만 민감 판정 (키워드 = keywords.txt의 sys_cd `*` + keywords_core_tech.txt, 프롬프트는 동일)
+3. 포함된 테이블만 민감 판정 (키워드 = keywords.txt 중 sys_cd가 `*`이거나 테이블 시스템코드와 같은 것 + keywords_core_tech.txt, 프롬프트는 동일)
 4. 고위험 태그는 LLM 없이 매칭된 국가핵심기술 키워드의 L1 → `국가핵심기술_{L1}`
    (국가핵심기술 키워드 없이 일반 키워드로만 민감이면 X와 같이 LLM 5개 유형 태깅)
 - 잠금 테이블은 조회하지 않고, 조회에 실패한 테이블은 판정하지 않고 `에러_로그` 시트에 남긴다

@@ -751,7 +751,8 @@ def core_tech_badge(core_tech: str | None) -> str:
 
 def setting_rows(schema, model, effort, core_tech) -> str:
     """요약 카드의 '항목 · 값' 줄들 (STEP 0 설정 요약, STEP 3 실행 설정 공통)."""
-    keywords = {"O": "keywords.txt (sys_cd=*) + keywords_core_tech.txt", "X": "keywords.txt"}.get(core_tech, "-")
+    keywords = {"O": "keywords.txt (공통 * + 테이블 시스템) + keywords_core_tech.txt",
+                "X": "keywords.txt (공통 * + 테이블 시스템)"}.get(core_tech, "-")
     return (f"<div class='kv'>"
             f"<span class='k'>스키마</span><span class='v'>{html.escape(schema_label(schema))}</span>"
             f"<span class='k'>LLM 모델</span><span class='v'>{html.escape(model or '-')}</span>"
@@ -777,8 +778,8 @@ def setup_summary(schema, model, effort, core_tech) -> str:
 def keyword_note(core_tech) -> str:
     """STEP 1 위쪽 안내 문구: O/X에 따라 판정에 쓰이는 키워드가 다르다."""
     if core_tech == "O":
-        return ("<div class='muted' style='margin:2px 0 6px'>국가핵심기술 탐지 <b>O</b> — 일반 키워드 중 "
-                "sys_cd가 <b>*</b>(공통)인 것과 국가핵심기술 키워드 전체가 판정에 쓰입니다.</div>")
+        return ("<div class='muted' style='margin:2px 0 6px'>국가핵심기술 탐지 <b>O</b> — 일반 키워드(sys_cd가 "
+                "<b>*</b>이거나 테이블의 시스템코드와 같은 것)와 국가핵심기술 키워드 전체가 판정에 쓰입니다.</div>")
     return ""
 
 
