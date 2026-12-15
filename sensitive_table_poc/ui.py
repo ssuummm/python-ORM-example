@@ -286,6 +286,21 @@ CORE_KW = KeywordFile(
 ROW_COLORS = {"신규": "#e6f6ef", "수정": "#fdf3e1"}
 
 
+def go_tab_js(tab_id: str, condition: str = "() => true") -> str:
+    """'다음' 버튼용 브라우저 코드: 조건이 맞으면 상단 단계 탭을 직접 눌러 바로 넘어간다.
+
+    탭 전환을 서버 응답(gr.Tabs(selected=...))으로 하면 서버 왕복과 단계 탭 묶음 전체 갱신(큰 키워드 표 포함)
+    때문에 느려진다. 탭은 브라우저에서 바로 바꾸고, 서버 함수는 입력 확인·경고만 한다(출력 없음).
+    condition: 버튼 입력값을 받아 넘어가도 되는지 돌려주는 JS 함수
+    """
+    return f"""(...args) => {{
+        if (({condition})(...args)) {{
+            document.querySelector('#steps [role=tab][data-tab-id={tab_id}]')?.click();
+        }}
+        return args.length === 1 ? args[0] : args;
+    }}"""
+
+
 def read_keywords(kf: KeywordFile) -> pd.DataFrame:
     """키워드 파일을 화면용 표로 읽는다. 파일이 없으면 빈 표 (저장하면 새로 만들어진다)."""
     cols = list(kf.cols)
@@ -481,7 +496,6 @@ def keyword_editor(kf: KeywordFile, tabs) -> dict:
         n = sum(st != "유지" for st in change_status(kf, f, o)) + len(set(o["No"]) - set(f["No"]))
         if n:
             gr.Warning(f"{kf.name}에 저장하지 않은 변경 {n}건이 있습니다. 저장해야 실행에 반영됩니다.")
-        return gr.Tabs(selected="prompt")
 
     outs = [full, table, cards, bar, msg, group]
     table.input(on_edit, [table, full, orig, group, query], outs, trigger_mode="always_last")
@@ -491,7 +505,7 @@ def keyword_editor(kf: KeywordFile, tabs) -> dict:
     add_btn.click(add_row, [full, orig, group, query], outs)
     save_btn.click(save, [full, orig, group, query], outs + [orig])
     revert_btn.click(revert, [group, query], outs + [orig])
-    next_btn.click(to_prompt, [full, orig], tabs)
+    next_btn.click(to_prompt, [full, orig], None, js=go_tab_js("prompt"))   # 탭은 브라우저에서 바로 전환
     return {"group": group}
 
 
@@ -788,14 +802,15 @@ def set_head(no: int, title: str, sub: str) -> str:
     return f"<div class='sethead'><span class='n'>{no}</span>{title}</div><div class='setsub'>{sub}</div>"
 
 
+SETUP_READY_JS = "(schemas, coreTech) => Boolean(schemas && schemas.length && coreTech)"   # 스키마·O/X를 다 골랐는지
+
+
 def setup_next(schemas, core_tech):
+    """입력이 비었을 때만 경고한다 (다 골랐으면 브라우저가 이미 STEP 1로 넘어간 상태)."""
     if not schemas:
         gr.Warning("스키마를 1개 이상 선택해 주세요.")
-        return gr.Tabs(selected="setup")
-    if core_tech is None:
+    elif core_tech is None:
         gr.Warning("국가핵심기술 탐지 여부(O/X)를 선택해 주세요.")
-        return gr.Tabs(selected="setup")
-    return gr.Tabs(selected="keyword")
 
 
 # =====================================================================
@@ -1139,7 +1154,8 @@ def build() -> gr.Blocks:
                     comp.change(setup_summary, settings, summary)
                 setup_tab.select(lambda s: (gr.CheckboxGroup(choices=schema_choices(), value=s), schema_info_html(s)),
                                  schema, [schema, schema_note])
-                setup_next_btn.click(setup_next, [schema, core_tech], tabs)
+                setup_next_btn.click(setup_next, [schema, core_tech], None,
+                                     js=go_tab_js("keyword", SETUP_READY_JS))   # 다 골랐으면 브라우저에서 바로 전환
 
             # ── 1 키워드 관리 ──
             # 국가핵심기술 O를 고르면 '국가핵심기술 키워드' 탭이 나타난다 (X면 일반 키워드만)
@@ -1195,8 +1211,8 @@ def build() -> gr.Blocks:
                 def to_run(s, t):
                     if s != read_prompt("system") or t != read_prompt("tag"):
                         gr.Warning("저장하지 않은 프롬프트 변경이 있습니다. 저장해야 실행에 반영됩니다.")
-                    return gr.Tabs(selected="run")
-                pr_next.click(current, cur_in, [sys_text, tag_text]).then(to_run, [sys_text, tag_text], tabs)
+                pr_next.click(current, cur_in, [sys_text, tag_text], js=go_tab_js("run")).then(
+                    to_run, [sys_text, tag_text], None)                    # 탭은 브라우저에서 바로 전환
 
             # ── 3 실행 · 결과 ──
             with gr.Tab("실행 · 결과", id="run") as run_tab:
@@ -1233,7 +1249,7 @@ def build() -> gr.Blocks:
                         detail = gr.HTML()
 
                 run_tab.select(run_config_html, settings, run_cfg)
-                edit_btn.click(lambda: gr.Tabs(selected="setup"), None, tabs)
+                edit_btn.click(None, None, None, js=go_tab_js("setup"))   # 서버를 거치지 않고 STEP 0으로
                 run_btn.click(start_run, settings,
                               [stage, log_box, *kpis, full_result, active, tags, preview, download_btn])
                 stop_btn.click(stop_run)
