@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from src.classifier import SensitiveTableClassifier
@@ -21,7 +20,8 @@ from src.tagger import HighRiskTagger, tag_core_tech
 from src.config import load_settings
 from src.core_tech import detect_core_tech_tables
 from src.llm_client import RunGuard, RunStopped, create_client
-from src.loader import load_core_tech_keywords, load_keywords, load_tables
+from src.runner import bounded_map, log_memory
+from src.loader import count_tables, iter_tables, load_core_tech_keywords, load_keywords
 from src.writer import ResultWriter, write_summary
 
 # ── 실행 설정 (필요하면 여기 값만 바꾼다) ──────────────────
@@ -97,22 +97,31 @@ def run(schema=SCHEMAS[0], model: str | None = None, reasoning_effort: str | Non
         return None
     s = load_settings(model=model, reasoning_effort=reasoning_effort)
     keywords = load_run_keywords(core_tech)
-    tables = [t for name in schemas for t in load_tables(tables_file(name))]   # 스키마 여러 개면 테이블을 합친다
+    total = sum(count_tables(tables_file(name)) for name in schemas)
     logging.info("스키마 %s · 키워드 %d개, 대상 테이블 %d개 · 모델 %s · reasoning_effort %s · 국가핵심기술 %s",
-                 ", ".join(schemas), len(keywords), len(tables), s.model, getattr(s, "reasoning_effort", "-"),
+                 ", ".join(schemas), len(keywords), total, s.model, getattr(s, "reasoning_effort", "-"),
                  "O" if core_tech else "X")
+    log_memory("시작")
 
-    detections = None
+    def run_tables(only: set[str] | None = None):
+        """고른 스키마의 테이블을 하나씩 (스키마는 순서대로). 테이블 전체를 메모리에 올리지 않는다."""
+        for name in schemas:
+            for t in iter_tables(tables_file(name)):
+                if only is None or t.table_id in only:
+                    yield t
+
+    detections, only = None, None
     if core_tech:                                                # 0단계: 국가핵심기술(HBM) 포함 테이블 탐지
         if on_stage:
-            on_stage("국가핵심기술 탐지", len(tables))
-        found = detect_core_tech_tables(tables, on_progress=on_detect, stop_event=stop_event)
+            on_stage("국가핵심기술 탐지", total)
+        found = detect_core_tech_tables(run_tables(), total=total, on_progress=on_detect, stop_event=stop_event)
         detections = [d.to_row() for d in found]
-        found_ids = {d.table_id for d in found if d.found}
-        tables = [t for t in tables if t.table_id in found_ids]
-        logging.info("국가핵심기술 포함 테이블 %d개 → 민감 판정 대상", len(tables))
+        only = {d.table_id for d in found if d.found}            # 포함된 테이블만 민감 판정
+        total = len(only)
+        logging.info("국가핵심기술 포함 테이블 %d개 → 민감 판정 대상", total)
+        log_memory("탐지 끝")
         if stop_event is not None and stop_event.is_set():
-            tables = []                                          # 탐지 중에 중지했으면 판정은 건너뜀
+            only, total = set(), 0                               # 탐지 중에 중지했으면 판정은 건너뜀
 
     stop_event = stop_event or threading.Event()
     guard = RunGuard(stop_event, MAX_CONSECUTIVE_TIMEOUTS)       # 중지·시간 초과 테이블 연속 → 새 LLM 요청 차단
@@ -132,40 +141,37 @@ def run(schema=SCHEMAS[0], model: str | None = None, reasoning_effort: str | Non
         return result
 
     if on_stage:
-        on_stage("판정", len(tables))
+        on_stage("판정", total)
     counts: Counter = Counter()
-    ex = ThreadPoolExecutor(max_workers=WORKERS)
-    try:
-        with ResultWriter(OUT_DIR, append=False) as w:
-            pending = {ex.submit(process_table, t) for t in tables}
-            done_count = 0
-            while pending and not stop_event.is_set():
-                # 1초마다 깨어나 중지 여부를 확인한다 (처리 중인 테이블이 끝나길 기다리지 않도록)
-                finished, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
-                for f in finished:
-                    try:
-                        r = f.result()
-                    except RunStopped:         # 중단 신호로 끝난 테이블은 결과에서 뺀다
-                        continue
-                    done_count += 1
-                    guard.record_table(timed_out=ended_by_timeout(r))   # 시간 초과로 끝난 테이블이 연속 N개면 중단
-                    w.write(r)
-                    counts[r.decision] += 1
-                    counts["needs_review"] += r.needs_review
-                    logging.info("[%d/%d] %-32s %-13s conf=%.2f review=%s", done_count, len(tables),
-                                 r.table_id, r.decision, r.confidence, r.needs_review)
-                    if on_result:
-                        on_result(r)
-            if stop_event.is_set():
-                logging.warning("실행 중단(%s): %d/%d 테이블까지의 결과를 저장합니다. 진행 중이던 테이블은 결과에서 빠집니다.",
-                                guard.reason or "사용자 중지", done_count, len(tables))
-    finally:
-        # 시작 안 한 테이블은 취소하고, 진행 중인 테이블은 기다리지 않는다
+    done_count = 0
+    with ResultWriter(OUT_DIR, append=False) as w:
+        tables = run_tables(only) if total else iter(())
+        # 테이블을 하나씩 꺼내 WORKERS개씩 처리 (메모리에는 처리 중·대기 중인 몇 개만).
+        # 중지되면 새 테이블을 넣지 않고, 진행 중인 테이블은 기다리지 않는다
         # (이미 보낸 요청의 응답만 받고 끝나며, 그 뒤 새 LLM 요청은 guard가 막는다)
-        ex.shutdown(wait=False, cancel_futures=True)
+        for f in bounded_map(process_table, tables, WORKERS, stop_event):
+            try:
+                r = f.result()
+            except RunStopped:                 # 중단 신호로 끝난 테이블은 결과에서 뺀다
+                continue
+            done_count += 1
+            guard.record_table(timed_out=ended_by_timeout(r))   # 시간 초과로 끝난 테이블이 연속 N개면 중단
+            w.write(r)
+            counts[r.decision] += 1
+            counts["needs_review"] += r.needs_review
+            logging.info("[%d/%d] %-32s %-13s conf=%.2f review=%s", done_count, total,
+                         r.table_id, r.decision, r.confidence, r.needs_review)
+            if on_result:
+                on_result(r)
+            if done_count % 200 == 0:
+                log_memory(f"판정 {done_count}/{total}")
+        if stop_event.is_set():
+            logging.warning("실행 중단(%s): %d/%d 테이블까지의 결과를 저장합니다. 진행 중이던 테이블은 결과에서 빠집니다.",
+                            guard.reason or "사용자 중지", done_count, total)
     if on_stage:
-        on_stage("엑셀 저장", len(tables))
+        on_stage("엑셀 저장", total)
     summary = write_summary(OUT_DIR, core_tech=core_tech, detections=detections)
+    log_memory("엑셀 저장 끝")
     logging.info("완료: %s", dict(counts))
     logging.info("결과 파일: %s", summary)
     return summary

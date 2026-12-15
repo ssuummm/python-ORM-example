@@ -10,10 +10,15 @@
                       컬럼설명, 동치컬럼, 표준용어, 표준용어내용, 데이터타입, 샘플값, 샘플산출방법
   (테이블명, 추가설명, 속성 열은 쓰지 않는다)
 """
+import csv
+import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 from .models import ColumnMeta, Keyword, TableMeta
+
+log = logging.getLogger(__name__)
 
 # 크롤링 결과 파일의 한글 열 이름 → 코드에서 쓰는 이름 (열 이름의 공백은 무시하고 비교)
 CRAWL_COLUMNS = {
@@ -136,8 +141,36 @@ def count_tables(path: str) -> int:
     return int(df[["schema_name", "table_name"]].drop_duplicates().shape[0])
 
 
+def _new_table(row: dict) -> TableMeta:
+    return TableMeta(
+        sys_cd=row["sys_cd"],
+        schema_name=row["schema_name"],
+        table_name=row["table_name"],
+        table_kor_name=row["table_kor_name"],
+        source_table=row["source_table"],
+        locked=row["locked"].upper() == "Y",
+        table_desc=row["table_desc"],
+    )
+
+
+def _new_column(row: dict) -> ColumnMeta:
+    return ColumnMeta(
+        column_name=row["column_name"],
+        column_desc=row["column_desc"],
+        equivalent_columns=row["equivalent_columns"],
+        std_term=row["std_term"],
+        std_term_desc=row["std_term_desc"],
+        data_type=row["data_type"],
+        sample_values=[v.strip() for v in row["sample_values"].split("|") if v.strip()],
+        sample_source=row["sample_source"],
+    )
+
+
 def load_tables(path: str) -> list[TableMeta]:
-    """크롤링 결과 파일을 읽는다. 파일은 컬럼 1개당 1행이므로 테이블 단위로 묶는다."""
+    """크롤링 결과 파일 전체를 한 번에 읽는다. 파일은 컬럼 1개당 1행이므로 테이블 단위로 묶는다.
+
+    파일 전체를 메모리에 올리므로 큰 파일에는 iter_tables()를 쓴다.
+    """
     df = read_txt(path)
     df = df.rename(columns=lambda c: CRAWL_COLUMNS.get(c.replace(" ", ""), c))   # 한글 열 이름 → 영문
     korean = {v: k for k, v in CRAWL_COLUMNS.items()}                          # 오류 메시지용
@@ -155,24 +188,90 @@ def load_tables(path: str) -> list[TableMeta]:
 
         table_key = f"{row['schema_name']}.{row['table_name']}"
         if table_key not in tables:
-            tables[table_key] = TableMeta(
-                sys_cd=row["sys_cd"],
-                schema_name=row["schema_name"],
-                table_name=row["table_name"],
-                table_kor_name=row["table_kor_name"],
-                source_table=row["source_table"],
-                locked=row["locked"].upper() == "Y",
-                table_desc=row["table_desc"],
-            )
-
-        tables[table_key].columns.append(ColumnMeta(
-            column_name=row["column_name"],
-            column_desc=row["column_desc"],
-            equivalent_columns=row["equivalent_columns"],
-            std_term=row["std_term"],
-            std_term_desc=row["std_term_desc"],
-            data_type=row["data_type"],
-            sample_values=[v.strip() for v in row["sample_values"].split("|") if v.strip()],
-            sample_source=row["sample_source"],
-        ))
+            tables[table_key] = _new_table(row)
+        tables[table_key].columns.append(_new_column(row))
     return list(tables.values())
+
+
+# ---------------------------------------------------------------------------
+# 큰 크롤링 파일용: 한 줄씩 읽기 (메모리에는 테이블 1개 분량만)
+# ---------------------------------------------------------------------------
+def _crawl_rows(path):
+    """크롤링 결과 파일을 한 줄씩 읽어 {영문 열 이름: 값} 행을 돌려준다. (빈 행 제외)"""
+    encoding = file_encoding(path)
+    with open(path, encoding=encoding, newline="") as f:
+        reader = csv.reader(f, delimiter="\t")
+        header = [CRAWL_COLUMNS.get(h.strip().lower().replace(" ", ""), h.strip().lower()) for h in next(reader, [])]
+        korean = {v: k for k, v in CRAWL_COLUMNS.items()}
+        missing = [korean[c] for c in REQUIRED_COLUMNS if c not in header]
+        if missing:
+            raise ValueError(f"{Path(path).name}에 필요한 열이 없습니다: {', '.join(missing)}")
+        for values in reader:
+            row = dict.fromkeys(CRAWL_COLUMNS.values(), "")          # 선택 열이 없으면 빈 값
+            row.update((h, v.strip()) for h, v in zip(header, values))
+            if row["table_name"] and row["column_name"]:
+                yield row
+
+
+def file_encoding(path) -> str:
+    """utf-8(BOM 포함)로 끝까지 읽히면 utf-8-sig, 아니면 cp949. (파일을 메모리에 올리지 않고 확인)"""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            for _ in f:
+                pass
+        return "utf-8-sig"
+    except UnicodeDecodeError:
+        return "cp949"
+
+
+def tables_contiguous(path) -> bool:
+    """같은 테이블의 행이 파일 안에서 붙어 있는지 (크롤러가 테이블 단위로 쓰므로 보통 True)."""
+    seen, current = set(), None
+    for row in _crawl_rows(path):
+        key = f"{row['schema_name']}.{row['table_name']}"
+        if key != current:
+            if key in seen:
+                return False
+            seen.add(key)
+            current = key
+    return True
+
+
+def iter_tables(path):
+    """크롤링 결과 파일의 테이블을 하나씩 돌려준다. 메모리에는 지금 만드는 테이블 1개 분량만 둔다.
+
+    같은 테이블의 행이 파일 여기저기 흩어져 있으면 한 줄씩 묶을 수 없으므로 load_tables()로 전체를 읽는다.
+    """
+    if not tables_contiguous(path):
+        log.warning("%s: 같은 테이블의 행이 떨어져 있어 파일 전체를 한 번에 읽습니다 (메모리 사용 증가)", Path(path).name)
+        yield from load_tables(path)
+        return
+    table = None
+    for row in _crawl_rows(path):
+        key = f"{row['schema_name']}.{row['table_name']}"
+        if table is None or table.table_id != key:
+            if table is not None:
+                yield table
+            table = _new_table(row)
+        table.columns.append(_new_column(row))
+    if table is not None:
+        yield table
+
+
+@dataclass(frozen=True)
+class TableInfo:
+    """화면 표시용 테이블 정보 (컬럼·샘플값 없이 가볍게)."""
+    locked: bool
+    table_kor_name: str
+    source_table: str
+
+
+def load_table_info(path) -> dict[str, TableInfo]:
+    """table_id → 잠금 여부 · 한글명 · 원천. 화면(잠금 아이콘, 상세 패널)에서만 쓴다."""
+    info: dict[str, TableInfo] = {}
+    for row in _crawl_rows(path):
+        key = f"{row['schema_name']}.{row['table_name']}"
+        if key not in info:
+            info[key] = TableInfo(locked=row["locked"].upper() == "Y",
+                                  table_kor_name=row["table_kor_name"], source_table=row["source_table"])
+    return info

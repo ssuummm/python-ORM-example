@@ -23,7 +23,7 @@ import pandas as pd
 
 import app
 from src.config import load_settings
-from src.loader import count_tables, load_tables, read_txt
+from src.loader import count_tables, load_table_info, read_txt
 from src.prompt import PROMPT_DIR
 
 # 키워드 표는 편집 가능한 표에 행 색(Styler)을 넘긴다. Gradio가 경고를 띄우지만 색은 정상 표시되므로 이 경고만 숨긴다.
@@ -215,7 +215,7 @@ class RunState:
         self.logs = deque(maxlen=300)
         self.started = 0.0
         self.result_path = None
-        self.table_info = {}          # table_id → TableMeta (한글명 · 원천 · 잠금여부, 화면 표시용)
+        self.table_info = {}          # table_id → TableInfo (한글명 · 원천 · 잠금여부만, 화면 표시용)
         self.stop_event = threading.Event()
         self.core_tech = False
         self.stage_started = 0.0
@@ -1057,9 +1057,9 @@ def start_run(schema, model, effort, core_tech):
         load_settings(model=model, reasoning_effort=effort)   # .env의 LLM 연결 정보 확인
     except ValueError as e:
         raise gr.Error(str(e))
-    tables = [t for s in schema for t in load_tables(app.tables_file(s))]   # 고른 스키마의 테이블을 합친다
-    STATE.reset(total=len(tables), core_tech=use_core_tech)
-    STATE.table_info = {t.table_id: t for t in tables}
+    # 화면에는 테이블별 한글명·원천·잠금여부만 둔다 (컬럼·샘플값까지 올리면 메모리를 많이 쓴다)
+    STATE.reset(total=sum(table_count(app.tables_file(s)) for s in schema), core_tech=use_core_tech)
+    STATE.table_info = {k: v for s in schema for k, v in load_table_info(app.tables_file(s)).items()}
     worker = threading.Thread(target=run_pipeline, args=(schema, model, effort, use_core_tech), daemon=True)
     worker.start()
     keep = [gr.update()] * 5
