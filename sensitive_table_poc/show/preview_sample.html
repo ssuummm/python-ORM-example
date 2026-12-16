@@ -313,8 +313,8 @@ const DECISION_LABEL = {"sensitive": "민감", "non-sensitive": "비민감", "er
 const DECISION_STYLE = {"민감": "#fdecec;color:#d8434b;font-weight:700", "비민감": "#e6f6ef;color:#1f9d6b;font-weight:700",
                         "에러": "#eef0f3;color:#6b7280;font-weight:700"};
 const KPI = [["sensitive", "민감", "kpi-red"], ["non-sensitive", "비민감", "kpi-grn"], ["review", "검토 필요", "kpi-amb"], ["error", "에러", "kpi-gry"]];
-const RESULT_COLS = ["스키마", "테이블명", "잠금 여부", "민감 여부", "검토", "민감 컬럼", "민감 행 조건", "고위험 유형", "신뢰도"];
-const RESULT_WIDTHS = ["7%", "15%", "8%", "9%", "9%", "14%", "14%", "16%", "8%"];
+const RESULT_COLS = ["스키마", "테이블명", "민감 여부", "검토", "민감 컬럼", "민감 행 조건", "고위험 유형", "신뢰도"];
+const RESULT_WIDTHS = ["7%", "19%", "9%", "9%", "16%", "14%", "18%", "8%"];
 const KW_FILES = {
   general: {name: "일반 키워드", file: "keywords.txt",
     cols: ["sys_cd", "keyword", "description", "equivalent_terms", "high_risk_tag", "source", "source_detail", "history"],
@@ -812,7 +812,7 @@ function filteredRows(res) {
 }
 function viewCells(r) {
   const conf = parseFloat(r.confidence);
-  return [r.schema, r.table_name, r.locked === "True" ? "🔒" : "", DECISION_LABEL[r.decision] || r.decision,
+  return [r.schema, r.table_name, DECISION_LABEL[r.decision] || r.decision,
           r.needs_review === "True" ? "검토 필요" : "", r.sensitive_columns, r.row_conditions,
           (r.high_risk_tag || "").split("|").join(" · "), isNaN(conf) ? "" : String(Math.round(conf * 100) / 100)];
 }
@@ -859,7 +859,7 @@ function renderResTable() {
   const q = res ? res.query.toLowerCase() : "";
   const view = rows.map(r => ({key: r.table_id, r, cells: viewCells(r)}))
                    .filter(x => !q || x.cells.some(v => String(v).toLowerCase().includes(q)));
-  const cellBg = (x, i) => i === 3 ? (DECISION_STYLE[x.cells[3]] || "") : i === 4 && x.cells[4] ? "#fdf3e1;color:#c98111;font-weight:700" : "";
+  const cellBg = (x, i) => i === 2 ? (DECISION_STYLE[x.cells[2]] || "") : i === 3 && x.cells[3] ? "#fdf3e1;color:#c98111;font-weight:700" : "";
   $("resTable").innerHTML = `<div id="resBox"><div class="tblhead"><span class="lbl">행을 누르면 오른쪽에 상세가 열립니다</span>
       <input class="tsearch" id="resSearch" placeholder="Search..." value="${esc(q)}">
       <button class="icon" id="resCopy" title="복사">${ICON_COPY}</button><button class="icon" id="resFull" title="크게 보기">${ICON_FULL}</button></div>
