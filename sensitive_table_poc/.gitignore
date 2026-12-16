@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 사내 실데이터·실행 결과·백업은 올리지 않는다
+data/
+backup/
+output/
+
+# LLM 연결 정보(키·주소)는 .env에만 두고 올리지 않는다
+.env
