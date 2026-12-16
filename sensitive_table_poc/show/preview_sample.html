@@ -307,6 +307,10 @@ const EFFORTS = ["low", "high", "xhigh", "max"];
 const CORE_TECH_CHOICES = [
   ["O", "O  탐지함", "국가핵심기술에 해당하는 제품 정보가 포함된 테이블을 선별하여 민감 판정 및 고위험 유형 태깅을 진행합니다"],
   ["X", "X  탐지 안 함", "모든 테이블에 대해 민감 판정 및 고위험 유형 태깅을 진행합니다"]];
+// STEP 3 실행 설정에 결과 탭(스키마)별로 항상 보여 줄 값 (STEP 0 설정과 무관)
+const RUN_FIXED = {
+  scm: {coreTech: "X", keywords: "고위험 키워드 (공통 * + GSCM)"},
+  mes: {coreTech: "O", keywords: "고위험 키워드 (공통 * + MES) + 국가핵심기술 키워드"}};
 const TAG_COLORS = {"재무성과": "#d8434b", "영업기밀": "#e98b3a", "사업계획": "#2f5bea", "기술노하우": "#7a5af0", "전략제품": "#1f9d6b"};
 const EXTRA_TAG_COLORS = ["#0e7490", "#b45309", "#9d174d", "#4d7c0f", "#6d28d9", "#be123c", "#0369a1", "#a16207"];
 const DECISION_LABEL = {"sensitive": "민감", "non-sensitive": "비민감", "error": "에러"};
@@ -316,7 +320,7 @@ const KPI = [["sensitive", "민감", "kpi-red"], ["non-sensitive", "비민감", 
 const RESULT_COLS = ["스키마", "테이블명", "민감 여부", "검토", "민감 컬럼", "민감 행 조건", "고위험 유형", "신뢰도"];
 const RESULT_WIDTHS = ["7%", "19%", "9%", "9%", "16%", "14%", "18%", "8%"];
 const KW_FILES = {
-  general: {name: "일반 키워드", file: "keywords.txt",
+  general: {name: "고위험 키워드", file: "keywords.txt",
     cols: ["sys_cd", "keyword", "description", "equivalent_terms", "high_risk_tag", "source", "source_detail", "history"],
     keyword: "keyword", group: "sys_cd", groupLabel: "시스템 (sys_cd)", required: ["sys_cd", "keyword"], unique: ["sys_cd", "keyword"],
     widths: ["5%", "8%", "11%", "24%", "18%", "9%", "9%", "9%", "7%"], hint: "키워드 · 설명 · 유사어"},
@@ -403,8 +407,11 @@ function coreTechBadge(v) {
   return "<span class='otag none'>선택 필요</span>";
 }
 function settingRows(schemas = S.schema, runCfg = false) {     // runCfg: STEP 3 실행 설정 (미선택 항목은 '-')
-  const kw = {O: "keywords.txt (공통 * + 테이블 시스템) + keywords_core_tech.txt", X: "keywords.txt (공통 * + 테이블 시스템)"}[S.coreTech] || "-";
-  const core = runCfg && !S.coreTech ? "-" : coreTechBadge(S.coreTech);
+  const fixed = runCfg ? RUN_FIXED[schemas[0]] : null;          // STEP 3에서 scm · mes는 정해진 값으로 보여 준다
+  const coreTech = fixed ? fixed.coreTech : S.coreTech;
+  const kw = fixed ? fixed.keywords
+                   : {O: "고위험 키워드 (공통 * + 테이블 시스템) + 국가핵심기술 키워드", X: "고위험 키워드 (공통 * + 테이블 시스템)"}[S.coreTech] || "-";
+  const core = runCfg && !coreTech ? "-" : coreTechBadge(coreTech);
   return `<div class="kv"><span class="k">스키마</span><span class="v">${esc(schemaLabel(schemas))}</span>` +
          `<span class="k">LLM 모델</span><span class="v">${esc(S.model)}</span>` +
          `<span class="k">추론 정도</span><span class="v">${esc(S.effort)}</span>` +
@@ -525,7 +532,7 @@ function groupChoices(kf, st) {
   return [[`전체 (${active.length})`, "전체"], ...Object.keys(counts).sort().map(g => [`${groupName(kf, g)} (${counts[g]})`, g])];
 }
 function renderKeywordPage() {
-  $("kwNote").innerHTML = S.coreTech === "O" ? "<div class='muted' style='margin:2px 0 14px;padding-left:12px'>국가핵심기술 탐지 <b>O</b> — 일반 키워드(sys_cd가 <b>*</b>이거나 테이블의 시스템코드와 같은 것)와 국가핵심기술 키워드 전체가 판정에 쓰입니다.</div>" : "";
+  $("kwNote").innerHTML = S.coreTech === "O" ? "<div class='muted' style='margin:2px 0 14px;padding-left:12px'>국가핵심기술 탐지 <b>O</b> — 고위험 키워드(sys_cd가 <b>*</b>이거나 테이블의 시스템코드와 같은 것)와 국가핵심기술 키워드 전체가 판정에 쓰입니다.</div>" : "";
   const tabs = ["general", "core"];                                    // 시연용: 국가핵심기술 키워드 탭은 항상 보인다
   $("kwTabs").innerHTML = tabs.map(t => `<button class="${S.kwTab === t ? "on" : ""}" data-t="${t}">${KW_FILES[t].name}</button>`).join("");
   $("kwTabs").querySelectorAll("button").forEach(b => b.onclick = () => { S.kwTab = b.dataset.t; renderKeywordPage(); });
@@ -781,9 +788,10 @@ $("prNext").onclick = () => {
 // STEP 3 실행 · 결과 (실행을 누르면 미리 수행한 결과를 바로 보여 준다)
 // =====================================================================
 const currentSchema = () => (S.res[S.resTab] ? [S.res[S.resTab].schema] : []);   // 지금 보고 있는 결과 탭의 스키마
+const runCoreTech = () => (RUN_FIXED[currentSchema()[0]] || {}).coreTech || S.coreTech;   // 지금 탭의 국가핵심기술 O/X
 function renderRunCfg() { $("runCfg").innerHTML = `<div class="runcfg"><h4>실행 설정</h4>${settingRows(currentSchema(), true)}</div>`; }
 function stageHtml() {
-  const names = S.coreTech === "O" ? ["준비", "탐지", "판정", "엑셀 저장", "완료"] : ["준비", "판정", "엑셀 저장", "완료"];
+  const names = runCoreTech() === "O" ? ["준비", "탐지", "판정", "엑셀 저장", "완료"] : ["준비", "판정", "엑셀 저장", "완료"];
   const cur = S.ran ? names.length - 1 : -1;
   const chips = names.map((n, i) => `<div style="flex:1;text-align:center;padding:6px 2px;border-radius:6px;font-size:12px;font-weight:700;` +
     `background:${i === cur ? "#2f5bea" : i < cur ? "#e6f6ef" : "#eef0f3"};color:${i === cur ? "#fff" : i < cur ? "#1f9d6b" : "#5b6577"}">${n}</div>`).join("");
@@ -893,10 +901,11 @@ function detailHtml(r) {
 function runLog() {
   const now = new Date(), pad = n => String(n).padStart(2, "0");
   const t = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-  const lines = [`${t} INFO 모델 ${S.model} · reasoning_effort ${S.effort} · 국가핵심기술 ${S.coreTech || "-"}`];
+  const lines = [`${t} INFO 모델 ${S.model} · reasoning_effort ${S.effort}`];
   for (const res of S.res) {
     const c = resultCounts(res);
-    lines.push(`${t} INFO [${res.label}] 테이블 ${fmt(res.rows.length)}개 · 민감 ${c.sensitive} · 비민감 ${c["non-sensitive"]} · 에러 ${c.error} · 검토 필요 ${c.needs_review}`);
+    const core = (RUN_FIXED[res.schema] || {}).coreTech || S.coreTech || "-";
+    lines.push(`${t} INFO [${res.label}] 국가핵심기술 ${core} · 테이블 ${fmt(res.rows.length)}개 · 민감 ${c.sensitive} · 비민감 ${c["non-sensitive"]} · 에러 ${c.error} · 검토 필요 ${c.needs_review}`);
   }
   lines.push(`${t} INFO 완료`);
   return lines.join("\n");
