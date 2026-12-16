@@ -402,12 +402,13 @@ function coreTechBadge(v) {
   if (v === "X") return "<span class='otag x'>X · 탐지 안 함</span>";
   return "<span class='otag none'>선택 필요</span>";
 }
-function settingRows() {
+function settingRows(schemas = S.schema, runCfg = false) {     // runCfg: STEP 3 실행 설정 (미선택 항목은 '-')
   const kw = {O: "keywords.txt (공통 * + 테이블 시스템) + keywords_core_tech.txt", X: "keywords.txt (공통 * + 테이블 시스템)"}[S.coreTech] || "-";
-  return `<div class="kv"><span class="k">스키마</span><span class="v">${esc(schemaLabel(S.schema))}</span>` +
+  const core = runCfg && !S.coreTech ? "-" : coreTechBadge(S.coreTech);
+  return `<div class="kv"><span class="k">스키마</span><span class="v">${esc(schemaLabel(schemas))}</span>` +
          `<span class="k">LLM 모델</span><span class="v">${esc(S.model)}</span>` +
          `<span class="k">추론 정도</span><span class="v">${esc(S.effort)}</span>` +
-         `<span class="k">국가핵심기술</span><span class="v">${coreTechBadge(S.coreTech)}</span>` +
+         `<span class="k">국가핵심기술</span><span class="v">${core}</span>` +
          `<span class="k">키워드</span><span class="v">${kw}</span></div>`;
 }
 function renderSetup() {
@@ -427,7 +428,7 @@ function renderSetup() {
     `<span><b>${esc(t)}</b>${esc(d)}</span></label>`).join("");
   $("coreTech").querySelectorAll("label").forEach(l => l.onclick = e => {
     e.preventDefault();
-    if (S.coreTech !== l.dataset.v) { S.coreTech = l.dataset.v; S.kwTab = "general"; renderKeywordPage(); }
+    if (S.coreTech !== l.dataset.v) { S.coreTech = l.dataset.v; renderKeywordPage(); }
     renderSetup();
   });
   $("effort").innerHTML = EFFORTS.map(v => `<label class="${S.effort === v ? "on" : ""}" data-v="${v}"><input type="radio">${v}</label>`).join("");
@@ -446,11 +447,7 @@ $("allBtn").onclick = () => {
   S.schema = all.every(s => S.schema.includes(s)) ? [] : [...all];
   renderSetup();
 };
-$("setupNext").onclick = () => {
-  if (!S.schema.length) return toast("warning", "스키마를 1개 이상 선택해 주세요.");
-  if (!S.coreTech) return toast("warning", "국가핵심기술 탐지 여부(O/X)를 선택해 주세요.");
-  go("keyword");
-};
+$("setupNext").onclick = () => go("keyword");             // 시연용: 설정을 안 해도 그냥 넘어간다
 
 // =====================================================================
 // 공통 표 (Gradio Dataframe 모양)
@@ -528,10 +525,8 @@ function groupChoices(kf, st) {
   return [[`전체 (${active.length})`, "전체"], ...Object.keys(counts).sort().map(g => [`${groupName(kf, g)} (${counts[g]})`, g])];
 }
 function renderKeywordPage() {
-  const showCore = S.coreTech === "O";
-  if (!showCore) S.kwTab = "general";
-  $("kwNote").innerHTML = showCore ? "<div class='muted' style='margin:2px 0 14px;padding-left:12px'>국가핵심기술 탐지 <b>O</b> — 일반 키워드(sys_cd가 <b>*</b>이거나 테이블의 시스템코드와 같은 것)와 국가핵심기술 키워드 전체가 판정에 쓰입니다.</div>" : "";
-  const tabs = showCore ? ["general", "core"] : ["general"];
+  $("kwNote").innerHTML = S.coreTech === "O" ? "<div class='muted' style='margin:2px 0 14px;padding-left:12px'>국가핵심기술 탐지 <b>O</b> — 일반 키워드(sys_cd가 <b>*</b>이거나 테이블의 시스템코드와 같은 것)와 국가핵심기술 키워드 전체가 판정에 쓰입니다.</div>" : "";
+  const tabs = ["general", "core"];                                    // 시연용: 국가핵심기술 키워드 탭은 항상 보인다
   $("kwTabs").innerHTML = tabs.map(t => `<button class="${S.kwTab === t ? "on" : ""}" data-t="${t}">${KW_FILES[t].name}</button>`).join("");
   $("kwTabs").querySelectorAll("button").forEach(b => b.onclick = () => { S.kwTab = b.dataset.t; renderKeywordPage(); });
   renderKwEditor();
@@ -590,7 +585,6 @@ function renderKwEditor() {
   };
   $("kwNext").onclick = () => {
     for (const k of Object.keys(KW_FILES)) {
-      if (k === "core" && S.coreTech !== "O") continue;
       const n = kwSummary(KW_FILES[k], S.kw[k]).nChange;
       if (n) toast("warning", `${KW_FILES[k].name}에 저장하지 않은 변경 ${n}건이 있습니다. 저장해야 실행에 반영됩니다.`);
     }
@@ -786,13 +780,14 @@ $("prNext").onclick = () => {
 // =====================================================================
 // STEP 3 실행 · 결과 (실행을 누르면 미리 수행한 결과를 바로 보여 준다)
 // =====================================================================
-function renderRunCfg() { $("runCfg").innerHTML = `<div class="runcfg"><h4>실행 설정</h4>${settingRows()}</div>`; }
+const currentSchema = () => (S.res[S.resTab] ? [S.res[S.resTab].schema] : []);   // 지금 보고 있는 결과 탭의 스키마
+function renderRunCfg() { $("runCfg").innerHTML = `<div class="runcfg"><h4>실행 설정</h4>${settingRows(currentSchema(), true)}</div>`; }
 function stageHtml() {
   const names = S.coreTech === "O" ? ["준비", "탐지", "판정", "엑셀 저장", "완료"] : ["준비", "판정", "엑셀 저장", "완료"];
   const cur = S.ran ? names.length - 1 : -1;
   const chips = names.map((n, i) => `<div style="flex:1;text-align:center;padding:6px 2px;border-radius:6px;font-size:12px;font-weight:700;` +
     `background:${i === cur ? "#2f5bea" : i < cur ? "#e6f6ef" : "#eef0f3"};color:${i === cur ? "#fff" : i < cur ? "#1f9d6b" : "#5b6577"}">${n}</div>`).join("");
-  const total = S.res.reduce((a, r) => a + r.rows.length, 0);
+  const total = S.res[S.resTab] ? S.res[S.resTab].rows.length : 0;
   const done = S.ran ? total : 0;
   return `<div style="display:flex;gap:6px;margin-bottom:8px">${chips}</div>` +
     `<div style="height:8px;background:#e8ecf3;border-radius:4px;overflow:hidden"><div style="height:100%;width:${S.ran ? 100 : 0}%;background:#2f5bea"></div></div>` +
@@ -834,7 +829,7 @@ function renderRunPage() {
   $("stage").innerHTML = stageHtml();
   $("resTabs").innerHTML = S.res.map((r, i) => `<button class="${S.resTab === i ? "on" : ""}" data-i="${i}">${esc(r.label)}</button>`).join("") ||
     "<button class='on'>수행 결과</button>";
-  $("resTabs").querySelectorAll("button[data-i]").forEach(b => b.onclick = () => { S.resTab = +b.dataset.i; S.detailOpen = false; renderRunPage(); });
+  $("resTabs").querySelectorAll("button[data-i]").forEach(b => b.onclick = () => { S.resTab = +b.dataset.i; S.detailOpen = false; renderRunPage(); renderRunCfg(); });
   const res = S.res[S.resTab];
   const counts = res && S.ran ? resultCounts(res) : null;
   const total = counts ? Math.max(counts.sensitive + counts["non-sensitive"] + counts.error, 1) : 1;
@@ -898,7 +893,7 @@ function detailHtml(r) {
 function runLog() {
   const now = new Date(), pad = n => String(n).padStart(2, "0");
   const t = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-  const lines = [`${t} INFO 스키마 ${ordered(S.schema).join(", ")} · 모델 ${S.model} · reasoning_effort ${S.effort} · 국가핵심기술 ${S.coreTech}`];
+  const lines = [`${t} INFO 모델 ${S.model} · reasoning_effort ${S.effort} · 국가핵심기술 ${S.coreTech || "-"}`];
   for (const res of S.res) {
     const c = resultCounts(res);
     lines.push(`${t} INFO [${res.label}] 테이블 ${fmt(res.rows.length)}개 · 민감 ${c.sensitive} · 비민감 ${c["non-sensitive"]} · 에러 ${c.error} · 검토 필요 ${c.needs_review}`);
@@ -906,17 +901,14 @@ function runLog() {
   lines.push(`${t} INFO 완료`);
   return lines.join("\n");
 }
-$("runBtn").onclick = () => {
-  if (!S.schema.length) return toast("error", "STEP 0에서 스키마를 1개 이상 선택해 주세요.");
-  if (!S.coreTech) return toast("error", "STEP 0에서 국가핵심기술 탐지 여부(O/X)를 선택해 주세요.");
-  if (!S.res.length) return toast("error", "시연 결과 데이터가 없습니다. build_show.py로 index.html을 다시 만들어 주세요.");
-  S.ran = true; S.detailOpen = false;
+function showResults() {                     // 결과를 처음 상태(필터·검색 없음)로 보여 준다
+  S.ran = S.res.length > 0; S.detailOpen = false;
   S.res.forEach(r => { r.active = null; r.query = ""; r.sel = null; });
-  const first = S.res.findIndex(r => S.schema.includes(r.schema));    // 고른 스키마의 결과 탭을 먼저 연다
-  S.resTab = first >= 0 ? first : 0;
-  $("log").value = runLog();
+  $("log").value = S.ran ? runLog() : "";
   renderRunPage();
-};
+  renderRunCfg();
+}
+$("runBtn").onclick = showResults;             // 시연용: STEP 0 설정과 무관하게 오류 없이 결과를 다시 보여 준다
 $("stopBtn").onclick = () => {};
 $("editSetup").onclick = () => go("setup");
 $("closeDetail").onclick = () => { S.detailOpen = false; $("detailCol").classList.add("hidden"); $("resGrid").querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel")); };
@@ -945,7 +937,8 @@ $("dlBtn").onclick = () => {                 // 지금 보고 있는 결과 탭�
 renderSetup();
 renderKeywordPage();
 renderPromptPage();
-renderRunPage();
+S.resTab = Math.max(S.res.findIndex(r => r.schema === "scm"), 0);   // STEP 3은 처음부터 scm 수행 결과
+showResults();
 go("setup");
 </script>
 </body>
