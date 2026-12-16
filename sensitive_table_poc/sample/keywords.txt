@@ -1,0 +1,21 @@
+﻿sys_cd	keyword	description	equivalent_terms	high_risk_tag	source	source_detail	history
+*	수율	제품 수율 실적	Yield|YLD	기술노하우	사내 가이드	v1	
+*	원가	제품 원가	Cost|COGS	재무성과	사내 가이드	v1	
+*	매출	매출 실적	Revenue|SALES	재무성과	사내 가이드	v1	
+*	단가	판매 단가	Price|UNIT_PRICE	영업기밀	사내 가이드	v1	
+*	레시피	공정 레시피	Recipe|RCP	기술노하우	사내 가이드	v1	
+*	사업계획	중장기 사업계획	BP|Business Plan	사업계획	사내 가이드	v1	삭제
+*	로드맵	제품 로드맵	Roadmap	전략제품	사내 가이드	v1	
+*	고객사	고객사 정보	Customer|CUST	영업기밀	사내 가이드	v1	
+SCM	출하	출하 실적	SHIP|Shipment	영업기밀	사내 가이드	v1	
+SCM	재고	재고 현황	INV|Inventory	영업기밀	사내 가이드	v1	
+SCM	수요예측	수요 예측	Forecast|FCST	사업계획	사내 가이드	v1	
+SCM	공급계획	공급 계획	Supply Plan	사업계획	사내 가이드	v1	
+MES	설비	설비 가동	EQP|Equipment		사내 가이드	v1	
+MES	불량	불량 현황	Defect|DFT	기술노하우	사내 가이드	v1	
+MES	공정조건	공정 조건값	Process Condition	기술노하우	사내 가이드	v1	
+MES	LOT	LOT 이력	Lot		사내 가이드	v1	
+ERP	손익	손익 실적	P&L|PL	재무성과	사내 가이드	v1	
+ERP	예산	예산 계획	Budget	사업계획	사내 가이드	v1	
+CIM	측정	계측 데이터	Metrology|MSR	기술노하우	사내 가이드	v1	
+PIS	제품사양	제품 사양	Spec	전략제품	사내 가이드	v1	

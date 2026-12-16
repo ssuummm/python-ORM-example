@@ -1,0 +1,95 @@
+﻿schema	table_name	table_korean_name	sys_cd	decision	decision_reason	matched_keyword	L1	L2	L3	L4	high_risk_tag	high_risk_tag_reason	sensitive_columns	row_conditions	confidence	needs_review	review_reason	error
+mes	tb_mes_0001	MES 샘플 테이블 1	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.95	False		
+mes	tb_mes_0001	MES 샘플 테이블 1	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.95	False		
+mes	tb_mes_0002	MES 샘플 테이블 2	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.71	False		
+mes	tb_mes_0003	MES 샘플 테이블 3	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.91	False		
+mes	tb_mes_0003	MES 샘플 테이블 3	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.91	False		
+mes	tb_mes_0004	MES 샘플 테이블 4	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.8	False		
+mes	tb_mes_0005	MES 샘플 테이블 5	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.68	False		
+mes	tb_mes_0005	MES 샘플 테이블 5	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.68	False		
+mes	tb_mes_0006	MES 샘플 테이블 6	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.87	False		
+mes	tb_mes_0007	MES 샘플 테이블 7	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.73	True		
+mes	tb_mes_0007	MES 샘플 테이블 7	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.73	True		
+mes	tb_mes_0008	MES 샘플 테이블 8	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.67	False		
+mes	tb_mes_0008	MES 샘플 테이블 8	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.67	False		
+mes	tb_mes_0009	MES 샘플 테이블 9	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.87	False		
+mes	tb_mes_0010	MES 샘플 테이블 10	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.63	True		
+mes	tb_mes_0011	MES 샘플 테이블 11	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.72	False		
+mes	tb_mes_0011	MES 샘플 테이블 11	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.72	False		
+mes	tb_mes_0012	MES 샘플 테이블 12	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.84	False		
+mes	tb_mes_0012	MES 샘플 테이블 12	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.84	False		
+mes	tb_mes_0013	MES 샘플 테이블 13	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.89	False		
+mes	tb_mes_0014	MES 샘플 테이블 14	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.67	False		
+mes	tb_mes_0014	MES 샘플 테이블 14	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.67	False		
+mes	tb_mes_0015	MES 샘플 테이블 15	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.96	False		
+mes	tb_mes_0016	MES 샘플 테이블 16	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.95	False		
+mes	tb_mes_0016	MES 샘플 테이블 16	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.95	False		
+mes	tb_mes_0017	MES 샘플 테이블 17	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.82	False		
+mes	tb_mes_0017	MES 샘플 테이블 17	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.82	False		
+mes	tb_mes_0018	MES 샘플 테이블 18	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.82	False		
+mes	tb_mes_0019	MES 샘플 테이블 19	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.66	False		
+mes	tb_mes_0020	MES 샘플 테이블 20	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.9	False		
+mes	tb_mes_0020	MES 샘플 테이블 20	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.9	False		
+mes	tb_mes_0021	MES 샘플 테이블 21	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.92	False		
+mes	tb_mes_0021	MES 샘플 테이블 21	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.92	False		
+mes	tb_mes_0022	MES 샘플 테이블 22	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.71	False		
+mes	tb_mes_0022	MES 샘플 테이블 22	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.71	False		
+mes	tb_mes_0023	MES 샘플 테이블 23	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.76	True		
+mes	tb_mes_0023	MES 샘플 테이블 23	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.76	True		
+mes	tb_mes_0024	MES 샘플 테이블 24	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.85	False		
+mes	tb_mes_0025	MES 샘플 테이블 25	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.91	False		
+mes	tb_mes_0025	MES 샘플 테이블 25	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.91	False		
+mes	tb_mes_0026	MES 샘플 테이블 26	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.61	False		
+mes	tb_mes_0026	MES 샘플 테이블 26	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.61	False		
+mes	tb_mes_0027	MES 샘플 테이블 27	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.66	True		
+mes	tb_mes_0028	MES 샘플 테이블 28	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.64	True		
+mes	tb_mes_0029	MES 샘플 테이블 29	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.8	False		
+mes	tb_mes_0030	MES 샘플 테이블 30	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.93	True		
+mes	tb_mes_0031	MES 샘플 테이블 31	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.62	True		
+mes	tb_mes_0031	MES 샘플 테이블 31	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.62	True		
+mes	tb_mes_0032	MES 샘플 테이블 32	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.94	False		
+mes	tb_mes_0033	MES 샘플 테이블 33	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.79	False		
+mes	tb_mes_0034	MES 샘플 테이블 34	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.77	False		
+mes	tb_mes_0035	MES 샘플 테이블 35	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.95	False		
+mes	tb_mes_0035	MES 샘플 테이블 35	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.95	False		
+mes	tb_mes_0036	MES 샘플 테이블 36	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.65	True		
+mes	tb_mes_0037	MES 샘플 테이블 37	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.63	False		
+mes	tb_mes_0037	MES 샘플 테이블 37	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.63	False		
+mes	tb_mes_0038	MES 샘플 테이블 38	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.89	False		
+mes	tb_mes_0039	MES 샘플 테이블 39	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.86	False		
+mes	tb_mes_0039	MES 샘플 테이블 39	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.86	False		
+mes	tb_mes_0040	MES 샘플 테이블 40	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.96	False		
+mes	tb_mes_0041	MES 샘플 테이블 41	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.75	False		
+mes	tb_mes_0042	MES 샘플 테이블 42	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.91	False		
+mes	tb_mes_0043	MES 샘플 테이블 43	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.79	False		
+mes	tb_mes_0043	MES 샘플 테이블 43	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.79	False		
+mes	tb_mes_0044	MES 샘플 테이블 44	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.87	True		
+mes	tb_mes_0044	MES 샘플 테이블 44	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.87	True		
+mes	tb_mes_0045	MES 샘플 테이블 45	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.61	False		
+mes	tb_mes_0045	MES 샘플 테이블 45	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.61	False		
+mes	tb_mes_0046	MES 샘플 테이블 46	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.62	False		
+mes	tb_mes_0046	MES 샘플 테이블 46	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.62	False		
+mes	tb_mes_0047	MES 샘플 테이블 47	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.7	False		
+mes	tb_mes_0047	MES 샘플 테이블 47	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.7	False		
+mes	tb_mes_0048	MES 샘플 테이블 48	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.9	False		
+mes	tb_mes_0049	MES 샘플 테이블 49	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.95	False		
+mes	tb_mes_0050	MES 샘플 테이블 50	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.79	False		
+mes	tb_mes_0050	MES 샘플 테이블 50	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.79	False		
+mes	tb_mes_0051	MES 샘플 테이블 51	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.9	False		
+mes	tb_mes_0051	MES 샘플 테이블 51	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.9	False		
+mes	tb_mes_0052	MES 샘플 테이블 52	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.83	False		
+mes	tb_mes_0053	MES 샘플 테이블 53	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.92	True		
+mes	tb_mes_0053	MES 샘플 테이블 53	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.92	True		
+mes	tb_mes_0054	MES 샘플 테이블 54	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.97	False		
+mes	tb_mes_0054	MES 샘플 테이블 54	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.97	False		
+mes	tb_mes_0055	MES 샘플 테이블 55	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.86	False		
+mes	tb_mes_0055	MES 샘플 테이블 55	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.86	False		
+mes	tb_mes_0056	MES 샘플 테이블 56	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.67	False		
+mes	tb_mes_0056	MES 샘플 테이블 56	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.67	False		
+mes	tb_mes_0057	MES 샘플 테이블 57	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.79	False		
+mes	tb_mes_0057	MES 샘플 테이블 57	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.79	False		
+mes	tb_mes_0058	MES 샘플 테이블 58	MES	non-sensitive	민감 키워드와 매칭되는 값이 없음										0.61	True		
+mes	tb_mes_0059	MES 샘플 테이블 59	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	HBM3E	반도체	메모리	DRAM	HBM	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.96	False		
+mes	tb_mes_0059	MES 샘플 테이블 59	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.96	False		
+mes	tb_mes_0060	MES 샘플 테이블 60	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	TSV 깊이	반도체	공정	패키징	TSV	국가핵심기술_반도체	국가핵심기술 키워드 L1 매핑	prod_id | step_cond	prod_id LIKE 'HBM%'	0.9	False		
+mes	tb_mes_0060	MES 샘플 테이블 60	MES	sensitive	HBM 제품 공정 조건이 포함되어 민감	수율					기술노하우	기술노하우: 샘플 근거 문장	prod_id | step_cond	prod_id LIKE 'HBM%'	0.9	False		

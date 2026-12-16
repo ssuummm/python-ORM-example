@@ -1,11 +1,11 @@
 __pycache__/
 *.pyc
-.pytest_cache/
 
-# 사내 실데이터·실행 결과·백업은 올리지 않는다
+# 사내 실데이터(키워드·수행 결과)는 올리지 않는다
 data/
 backup/
 output/
-
-# LLM 연결 정보(키·주소)는 .env에만 두고 올리지 않는다
 .env
+
+# build_show.py로 만든 시연 화면에는 실데이터가 들어 있으므로 올리지 않는다
+show/index.html

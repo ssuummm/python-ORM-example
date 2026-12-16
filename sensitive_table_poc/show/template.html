@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>고위험 데이터 분류기</title>
+<!--
+  보고 시연용 화면 (정적 HTML 1개).
+  - 서버·LLM·Data Lake 호출 없이 브라우저 안에서만 동작한다.
+  - 키워드·프롬프트·수행 결과는 아래 <script id="demo-data">에 JSON으로 고정되어 있다.
+    build_show.py가 로컬 txt/md 파일을 읽어 이 칸을 채운 index.html을 만든다.
+  - 편집·저장은 화면에만 반영된다 (새로고침하면 처음 상태로 돌아간다).
+-->
+<style>
+:root{
+  --font:"Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
+  --text:#1e293b; --dark:#1b2333; --muted:#8a93a5; --sub:#5b6577; --line:#e3e7ef; --line2:#dfe3ea;
+  --indigo:#4f46e5; --indigo2:#4338ca; --primary:#6366f1; --primary-hover:#4f46e5; --bg:#f6f7fb;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.5}
+button,input,select,textarea{font-family:var(--font);color:inherit}
+.app{padding:16px 64px 40px}
+.hidden{display:none!important}
+.apptitle{font-size:24px;font-weight:800;color:var(--dark);padding:18px 12px 4px;letter-spacing:-.01em}
+
+/* 상단 단계 탭 (STEP 0 → 3) */
+.steps{display:flex;gap:14px;margin:30px 0 0;border-bottom:1px solid #e5e7eb;padding-bottom:0}
+.steps button{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 4px 18px;margin:0;border:none;
+  border-top:3px solid #dfe3ea;background:transparent;color:#8a93a5;font-size:15px;font-weight:700;text-align:left;cursor:pointer}
+.steps button small{font-size:11px;font-weight:700;letter-spacing:.06em;color:#a3abb9}
+.steps button:hover{color:#4b5565;border-top-color:#c3c9d6}
+.steps button.on{color:var(--dark);border-top-color:var(--indigo)}
+.steps button.on small{color:var(--indigo)}
+.page{padding-top:18px}
+
+/* 공통 */
+.row{display:flex;gap:16px;align-items:flex-start}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.muted{color:var(--muted);font-size:12px}
+.badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700}
+.inset{padding:0 12px}
+.blk{background:#fff;border-radius:12px;padding:10px 12px}
+.blklabel{display:block;font-size:13px;font-weight:600;color:#6b7486;margin-bottom:6px}
+.section-title{font-size:20px;font-weight:800;color:var(--dark);padding:4px 2px}
+
+/* 버튼 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;border-radius:6px;cursor:pointer;white-space:nowrap;
+  border:1px solid var(--line2);background:#fff;color:var(--text);font-size:12px;padding:4px 10px;min-height:28px;line-height:18px}
+.btn:hover{background:#f3f5fa}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
+.btn.md{font-size:14px;font-weight:600;padding:6px 12px;min-height:35px}
+.btn.block{width:100%}
+.btn:disabled{opacity:.55;cursor:default;background:#fff}
+.minichip{height:24px;min-height:24px;padding:0 10px;font-size:12px;font-weight:600;border-radius:999px;border:1px solid #d5dae3;color:#4b5565;line-height:22px}
+.minichip:hover{border-color:var(--indigo);color:var(--indigo2);background:#fff}
+
+/* 하단 고정 작업 바 */
+.actionbar{position:relative;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 12px;
+  box-shadow:0 4px 14px rgba(20,30,60,.10);display:flex;align-items:center;gap:16px;margin-top:16px;min-height:58px}
+.actionbar .grow{flex:1;padding-left:12px;font-size:14px}
+
+/* 요약 카드 */
+.cards{display:flex;gap:12px}
+.card{flex:1;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;line-height:1.4}
+.card .l{color:var(--sub);font-size:12px}.card .v{font-size:24px;font-weight:800}.card .s{color:var(--muted);font-size:11px}
+.card.amb{border-left:4px solid #c98111}
+
+/* 칩 (스키마, 시스템 분류) */
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chips label{display:inline-flex;align-items:center;border:1px solid var(--line2);border-radius:999px;background:#fff;padding:2px 10px;
+  color:var(--sub);font-size:12.5px;line-height:1.5;cursor:pointer;user-select:none}
+.chips label input{display:none}
+.chips label.on{background:var(--indigo);border-color:var(--indigo);color:#fff;font-weight:700}
+
+/* 세그먼트 버튼 (추론 정도, 편집/변경 비교) */
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:#fff}
+.seg label{padding:3px 10px;border-right:1px solid var(--line2);color:var(--sub);font-size:12.5px;line-height:1.5;cursor:pointer;user-select:none;background:#fff}
+.seg label:last-child{border-right:none}
+.seg label input{display:none}
+.seg label.on{background:#eef0ff;color:var(--indigo2);font-weight:700}
+
+/* STEP 0 */
+.setcard{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:16px}
+.sethead{font-size:15px;font-weight:800;color:var(--dark);margin-bottom:2px}
+.sethead .n{display:inline-block;width:20px;height:20px;border-radius:50%;background:#eef0ff;color:var(--indigo2);font-size:12px;text-align:center;line-height:20px;margin-right:6px}
+.setsub{color:var(--muted);font-size:12px}
+.sethd{padding:10px 0 12px}
+.schemagroup{display:flex;flex-direction:column;gap:6px;padding:0 14px 0 15px}
+.fieldlabel{display:block;font-size:14px;font-weight:700;color:var(--dark);line-height:20px}
+.schemabar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 4px}
+.schemanote{font-size:12.5px;color:var(--muted)}
+.schemanote.warn{color:#c98111}
+.llmrow{display:flex;gap:16px;padding:4px 12px 14px}
+.llmrow > div{flex:1;min-width:0}
+.select{position:relative;background:#fff;border-radius:8px}
+.select select{appearance:none;-webkit-appearance:none;width:100%;border:none;background:transparent;font-size:14px;padding:9px 32px 9px 16px;cursor:pointer;outline:none}
+.select::after{content:"";position:absolute;right:14px;top:50%;margin-top:-2px;border:4px solid transparent;border-top:5px solid #1e293b;pointer-events:none}
+.effort{display:flex;align-items:center;gap:6px;align-self:flex-start;padding-top:0}
+.effort .blklabel{margin:0;font-size:14px;color:#6b7486}
+.choice{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:10px 0 0}
+.choice label{display:flex;align-items:flex-start;gap:10px;padding:14px 16px;border:1.5px solid var(--line2);border-radius:10px;background:#fff;min-height:74px;cursor:pointer}
+.choice label input{appearance:none;-webkit-appearance:none;width:16px;height:16px;border-radius:50%;border:1px solid #f1f5f9;background:#fff;margin:2px 0 0;flex:none;box-shadow:0 0 0 1px #e2e8f0}
+.choice label input:checked{border:4px solid var(--indigo);box-shadow:none}
+.choice label span{font-size:12.5px;color:#6b7486;line-height:1.55}
+.choice label b{display:block;font-size:15px;font-weight:800;color:var(--dark);margin-bottom:1px}
+.choice label.on{border-color:var(--indigo);background:#f5f5ff}
+.summary,.runcfg{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.runcfg{padding:14px 16px}
+.summary h4,.runcfg h4{margin:0 0 12px;font-size:15px}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:9px 10px;font-size:13px}
+.kv .k{color:var(--muted)}.kv .v{color:var(--dark);font-weight:600}
+.flow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.flow span.s{background:#f1f3f8;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:700;color:#4b5565}
+.flow span.s.on{background:#eef0ff;color:var(--indigo2)}
+.flow i{color:#a3abb9;font-style:normal}
+.otag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11.5px;font-weight:800}
+.otag.o{background:#eef0ff;color:var(--indigo2)}.otag.x{background:#eef0f3;color:#6b7280}.otag.none{background:#fdf3e1;color:#c98111}
+
+/* 하위 탭 (일반/국가핵심기술 키워드, 프롬프트, 수행 결과) */
+.subtabs{display:flex;border-bottom:1px solid #e2e8f0;margin-bottom:12px}
+.subtabs button{border:none;background:transparent;padding:0 16px;height:32px;font-size:14px;color:var(--text);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.subtabs button.on{color:var(--primary);border-bottom-color:var(--primary)}
+.subtabs button:hover{color:var(--primary)}
+
+/* 검색창 */
+.search{background:#fff;border-radius:12px;padding:0}
+.search input{width:100%;border:none;outline:none;background:transparent;font-size:14px;padding:10px 12px}
+.search input::placeholder{color:#94a3b8}
+
+/* 표 */
+.tblhead{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-height:28px}
+.tblhead .lbl{flex:1;font-size:13px;color:#6b7486}
+.icon{border:none;background:transparent;cursor:pointer;color:#94a3b8;padding:2px 4px;display:inline-flex}
+.icon:hover{color:#4b5565}
+.tsearch{border:1px solid #e2e8f0;border-radius:4px;background:#f8fafc;font-size:12px;padding:3px 8px;width:197px;outline:none}
+.tbl{background:#fff;border:1px solid #e2e8f0;border-radius:6px;overflow:auto}
+.tbl table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
+.tbl th{position:sticky;top:0;z-index:2;background:#f7f8fb;color:#4b5565;font-size:13px;font-weight:700;text-align:left;padding:8px 6px;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0}
+.tbl td{font-size:13px;padding:8px;border-right:1px solid #e2e8f0;vertical-align:middle;word-break:break-word;white-space:pre-wrap}
+.tbl th:last-child,.tbl td:last-child{border-right:none}
+.tbl tbody tr:nth-child(even) td{background:#f8fafc}
+.tbl tbody tr td.paint{background:var(--paint)}
+.tbl td[contenteditable]{cursor:text;outline:none}
+.tbl td[contenteditable]:focus{box-shadow:inset 0 0 0 2px var(--primary);background:#fff!important}
+.tbl tr.click{cursor:pointer}
+.tbl tr.click:hover td{filter:brightness(.98)}
+.tbl tbody tr.sel td{background:#eef1fd}
+.tbl tbody tr.sel td.paint{box-shadow:inset 0 0 0 2px var(--primary)}
+.tbl .empty{color:var(--muted);text-align:center;padding:20px}
+.lockhead{color:#94a3b8;font-size:11px;float:right}
+.fullscreen{position:fixed;inset:12px;z-index:50;background:#fff;padding:12px;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.2);display:flex;flex-direction:column}
+.fullscreen .tbl{flex:1;max-height:none!important}
+
+/* 프롬프트 편집 */
+.outline{display:flex;flex-direction:column;padding:4px 0}
+.outline div{border-left:2px solid #e6e9f0;padding:7px 12px;color:var(--sub);font-size:13px;cursor:pointer;line-height:1.5}
+.outline div:hover{color:var(--dark);background:#f1f3f8}
+.outline div.on{border-left-color:var(--indigo);color:var(--indigo2);font-weight:700;background:#eef0ff}
+.editor{background:#fff;border-radius:12px;height:454px;overflow:auto;position:relative}
+.editor .rows{position:relative;font-size:12px;line-height:16.8px;padding:4px 0}
+.editor .ln{display:flex}
+.editor .ln .no{flex:none;width:44px;text-align:right;padding:0 8px 0 5px;color:#94a3b8;user-select:none;border-right:1px solid #eef0f4}
+.editor .ln .tx{flex:1;padding:0 8px 0 6px;white-space:pre-wrap;word-break:break-word;min-height:16.8px;color:var(--text)}
+.editor textarea{position:absolute;top:4px;left:44px;right:0;bottom:4px;width:calc(100% - 44px);border:none;outline:none;resize:none;overflow:hidden;
+  background:transparent;color:transparent;caret-color:#1e293b;font-size:12px;line-height:16.8px;padding:0 8px 0 6px;margin:0;
+  white-space:pre-wrap;word-break:break-word;font-family:var(--font)}
+.editor textarea::selection{background:rgba(99,102,241,.25);color:transparent}
+.md-h{color:#2b55c9;font-weight:700}.md-hm{color:#8aa0c8}.md-b{color:#2b6cb0;font-weight:700}.md-bm{color:#9db4d6}.md-li{color:#94a3b8}
+.diff{font-size:12px;line-height:1.7;border:1px solid var(--line);border-radius:8px;padding:10px 12px;max-height:620px;overflow:auto;white-space:pre-wrap;background:#fff}
+
+/* STEP 3 결과 */
+.kpis{display:flex;gap:16px}
+.kpi{flex:1;min-width:110px;white-space:pre-line;text-align:left;font-size:14px;font-weight:600;line-height:1.4;min-height:64px;border-radius:10px;
+  background:#fff;color:var(--dark);border:1px solid var(--line2);padding:8px 16px;cursor:pointer}
+.kpi:hover{background:#f3f5fa}
+.kpi.on{box-shadow:0 0 0 2px #2f5bea;background:#e9efff}
+.acc{background:#fff;border-radius:12px;padding:10px 12px}
+.acc .hd{display:flex;justify-content:space-between;cursor:pointer;margin-bottom:8px;user-select:none}
+.acc textarea{width:100%;height:289px;border:none;border-radius:4px;background:#fafbfd;font-size:12px;line-height:1.6;padding:10px;resize:none;outline:none}
+.detail h3{margin:0;font-size:16px;font-weight:600}
+
+/* 알림 (오른쪽 위) */
+.toasts{position:fixed;top:12px;right:12px;z-index:100;display:flex;flex-direction:column;gap:8px;width:424px;max-width:calc(100vw - 24px)}
+.toast{background:#fff;border:1px solid #e5e7eb;border-radius:6px;box-shadow:0 4px 14px rgba(20,30,60,.12);padding:16px 18px 18px;position:relative;overflow:hidden;animation:tin .2s ease-out}
+.toast .tt{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;margin-bottom:10px}
+.toast .tt .x{margin-left:auto;cursor:pointer;color:#6b7280;font-weight:400;font-size:18px;line-height:1}
+.toast .msg{font-size:14px;line-height:1.55;color:#374151}
+.toast .bar{position:absolute;left:0;bottom:0;height:3px;animation:tbar linear forwards}
+.toast.error .tt{color:#b91c1c}.toast.error .bar{background:#dc2626}
+.toast.warning .tt{color:#b45309}.toast.warning .bar{background:#d97706}
+.toast.info .tt{color:#1d4ed8}.toast.info .bar{background:#3b82f6}
+@keyframes tin{from{transform:translateY(-8px);opacity:0}to{transform:none;opacity:1}}
+@keyframes tbar{from{width:100%}to{width:0}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="apptitle">고위험 데이터 분류기</div>
+  <nav class="steps" id="steps">
+    <button data-step="setup"><small>STEP 0</small>분석 설정</button>
+    <button data-step="keyword"><small>STEP 1</small>키워드 관리</button>
+    <button data-step="prompt"><small>STEP 2</small>프롬프트 편집</button>
+    <button data-step="run"><small>STEP 3</small>실행 · 결과</button>
+  </nav>
+
+  <!-- ── STEP 0 분석 설정 ── -->
+  <section class="page" id="page-setup">
+    <div class="row">
+      <div class="col" style="flex:3">
+        <div class="setcard">
+          <div class="sethd"><div class="sethead"><span class="n">1</span>분석 대상</div>
+            <div class="setsub">판정할 Data Lake 스키마를 고릅니다. 여러 개를 고르면 한 번에 돌리고 결과 엑셀은 1개로 저장됩니다.</div></div>
+          <div class="schemagroup">
+            <span class="fieldlabel">스키마</span>
+            <div class="schemabar"><span id="schemaNote"></span><button class="btn minichip" id="allBtn">전체 선택</button></div>
+            <div class="chips" id="schemaChips"></div>
+          </div>
+        </div>
+        <div class="setcard">
+          <div class="sethd"><div class="sethead"><span class="n">2</span>LLM 설정</div>
+            <div class="setsub">추론 정도가 높을수록 판단이 꼼꼼하지만 오래 걸립니다.</div></div>
+          <div class="llmrow">
+            <div><span class="blklabel" style="font-size:14px">LLM 모델</span><div class="select"><select id="model"></select></div></div>
+            <div class="effort"><span class="blklabel">추론 정도 (reasoning_effort)</span><div class="seg" id="effort"></div></div>
+          </div>
+        </div>
+        <div class="setcard">
+          <div class="sethd"><div class="sethead"><span class="n">3</span>국가핵심기술 탐지</div>
+            <div class="setsub">선택에 따라 다른 처리 흐름으로 판정합니다. 반드시 하나를 골라야 다음 단계로 넘어갑니다.</div></div>
+          <div class="choice" id="coreTech"></div>
+        </div>
+      </div>
+      <div class="col" style="flex:2;min-width:320px;padding:10px 12px 0"><div id="setupSummary"></div></div>
+    </div>
+    <div class="actionbar">
+      <span class="grow muted">설정은 STEP 3 실행 시 그대로 사용됩니다. 실행 전 언제든 이 단계로 돌아와 바꿀 수 있습니다.</span>
+      <button class="btn primary" style="min-width:160px" id="setupNext">다음: 키워드 관리 →</button>
+    </div>
+  </section>
+
+  <!-- ── STEP 1 키워드 관리 ── -->
+  <section class="page hidden" id="page-keyword">
+    <div id="kwNote"></div>
+    <div class="subtabs" id="kwTabs"></div>
+    <div id="kwEditor"></div>
+  </section>
+
+  <!-- ── STEP 2 프롬프트 편집 ── -->
+  <section class="page hidden" id="page-prompt">
+    <div class="subtabs" id="prTabs"></div>
+    <div id="prEditor"></div>
+    <div class="actionbar">
+      <span class="grow" id="prBar"></span>
+      <button class="btn" style="min-width:150px" id="prRevert">↺ 원본으로 되돌리기</button>
+      <button class="btn" style="min-width:80px" id="prSave">💾 저장</button>
+      <button class="btn primary" style="min-width:150px" id="prNext">다음: 실행 · 결과 →</button>
+    </div>
+  </section>
+
+  <!-- ── STEP 3 실행 · 결과 ── -->
+  <section class="page hidden" id="page-run">
+    <div class="row">
+      <div class="col" style="flex:1;min-width:280px">
+        <div class="inset" style="padding-top:10px" id="runCfg"></div>
+        <button class="btn block" id="editSetup">⚙ 설정 변경 (STEP 0)</button>
+        <div class="row" style="gap:16px">
+          <button class="btn primary md" style="flex:3;min-width:120px" id="runBtn">▶ 실행</button>
+          <button class="btn md" style="flex:1;min-width:70px" id="stopBtn">■ 중지</button>
+        </div>
+        <div class="inset" id="stage"></div>
+        <div class="acc"><div class="hd" id="logHd"><span>실행 로그</span><span id="logArrow">▼</span></div>
+          <textarea id="log" readonly></textarea></div>
+      </div>
+      <div class="col" style="flex:3">
+        <div class="row" style="align-items:flex-start">
+          <div class="section-title" style="flex:1;padding-left:14px;padding-top:12px">테이블 분류 결과</div>
+          <button class="btn" style="min-width:170px" id="dlBtn" disabled>⬇ 다운로드 (결과 없음)</button>
+        </div>
+        <div class="subtabs" id="resTabs" style="margin-bottom:0"></div>
+        <div class="kpis" id="kpis"></div>
+        <div class="muted" style="margin-top:-6px;padding-left:12px">카드를 누르면 그 건만 표에 표시되고, 한 번 더 누르면 전체로 돌아갑니다.</div>
+        <div class="inset" id="tagDist"></div>
+        <div id="resTable"></div>
+      </div>
+      <div class="col hidden" style="flex:1;min-width:300px" id="detailCol">
+        <div style="display:flex;justify-content:flex-end"><button class="btn" style="min-width:70px" id="closeDetail">✕ 닫기</button></div>
+        <div class="detail inset" id="detail"></div>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="toasts" id="toasts"></div>
+
+<!-- 시연 데이터: build_show.py가 채운다 (키워드 · 프롬프트 · 수행 결과) -->
+<script id="demo-data" type="application/json">__DEMO_DATA__</script>
+<script>
+"use strict";
+// =====================================================================
+// 고정 설정 (시연용)
+// =====================================================================
+const SCHEMAS = [["scm", 151], ["mes", 2481], ["cim", 171], ["erp", 46], ["mmd", 375], ["pis", 28]];   // 스키마 · 테이블 수
+const MODELS = ["HCP-Big-Latest", "HCP-LLM-Latest", "HCP-Medium-Latest", "HCP-Small-Latest"];
+const EFFORTS = ["low", "high", "xhigh", "max"];
+const CORE_TECH_CHOICES = [
+  ["O", "O  탐지함", "국가핵심기술에 해당하는 제품 정보가 포함된 테이블을 선별하여 민감 판정 및 고위험 유형 태깅을 진행합니다"],
+  ["X", "X  탐지 안 함", "모든 테이블에 대해 민감 판정 및 고위험 유형 태깅을 진행합니다"]];
+const TAG_COLORS = {"재무성과": "#d8434b", "영업기밀": "#e98b3a", "사업계획": "#2f5bea", "기술노하우": "#7a5af0", "전략제품": "#1f9d6b"};
+const EXTRA_TAG_COLORS = ["#0e7490", "#b45309", "#9d174d", "#4d7c0f", "#6d28d9", "#be123c", "#0369a1", "#a16207"];
+const DECISION_LABEL = {"sensitive": "민감", "non-sensitive": "비민감", "error": "에러"};
+const DECISION_STYLE = {"민감": "#fdecec;color:#d8434b;font-weight:700", "비민감": "#e6f6ef;color:#1f9d6b;font-weight:700",
+                        "에러": "#eef0f3;color:#6b7280;font-weight:700"};
+const KPI = [["sensitive", "민감", "kpi-red"], ["non-sensitive", "비민감", "kpi-grn"], ["review", "검토 필요", "kpi-amb"], ["error", "에러", "kpi-gry"]];
+const RESULT_COLS = ["스키마", "테이블명", "잠금 여부", "민감 여부", "검토", "민감 컬럼", "민감 행 조건", "고위험 유형", "신뢰도"];
+const RESULT_WIDTHS = ["7%", "15%", "8%", "9%", "9%", "14%", "14%", "16%", "8%"];
+const KW_FILES = {
+  general: {name: "일반 키워드", file: "keywords.txt",
+    cols: ["sys_cd", "keyword", "description", "equivalent_terms", "high_risk_tag", "source", "source_detail", "history"],
+    keyword: "keyword", group: "sys_cd", groupLabel: "시스템 (sys_cd)", required: ["sys_cd", "keyword"], unique: ["sys_cd", "keyword"],
+    widths: ["5%", "8%", "11%", "24%", "18%", "9%", "9%", "9%", "7%"], hint: "키워드 · 설명 · 유사어"},
+  core: {name: "국가핵심기술 키워드", file: "keywords_core_tech.txt",
+    cols: ["L1", "L2", "L3", "L4", "L5_keyword", "equivalent_terms", "source", "source_detail", "history"],
+    keyword: "L5_keyword", group: "L1", groupLabel: "분류 (L1)", required: ["L1", "L5_keyword"], unique: ["L1", "L2", "L3", "L4", "L5_keyword"],
+    widths: ["5%", "9%", "9%", "9%", "9%", "14%", "19%", "9%", "10%", "7%"], hint: "키워드 · 분류(L1~L4) · 유사어"}};
+const ROW_COLORS = {"신규": "#e6f6ef", "수정": "#fdf3e1"};
+const PROMPT_TITLES = {system: "민감 판정 프롬프트", tag: "고위험 태그 프롬프트"};
+
+// 시연 데이터 읽기 (build 전 template.html을 바로 열면 빈 데이터)
+let DATA = {};
+try { DATA = JSON.parse(document.getElementById("demo-data").textContent); } catch (e) { DATA = {}; }
+DATA.keywords = DATA.keywords || {};
+DATA.prompts = DATA.prompts || {};
+DATA.results = DATA.results || [];
+
+// =====================================================================
+// 도우미
+// =====================================================================
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const fmt = n => Number(n).toLocaleString("en-US");
+const clone = rows => rows.map(r => ({...r}));
+function toast(kind, msg) {             // kind: info / warning / error (Gradio 알림과 같은 모양)
+  const title = {info: "Info", warning: "Warning", error: "Error"}[kind];
+  const icon = {info: "ⓘ", warning: "⚠", error: "ⓘ"}[kind];
+  const t = document.createElement("div");
+  t.className = "toast " + kind;
+  const ms = 5000;
+  t.innerHTML = `<div class="tt"><span>${icon}</span><span>${title}</span><span class="x">×</span></div><div class="msg">${esc(msg)}</div>` +
+                `<div class="bar" style="animation-duration:${ms}ms"></div>`;
+  t.querySelector(".x").onclick = () => t.remove();
+  $("toasts").prepend(t);
+  setTimeout(() => t.remove(), ms);
+}
+
+// =====================================================================
+// 상태
+// =====================================================================
+const S = {
+  step: "setup",
+  schema: [], model: MODELS[0], effort: "high", coreTech: null,          // STEP 0 설정
+  kwTab: "general", kw: {},                                              // STEP 1
+  prTab: "system", pr: {},                                               // STEP 2
+  ran: false, resTab: 0, res: [], detailOpen: false, logOpen: true,      // STEP 3
+};
+for (const key of Object.keys(KW_FILES)) {
+  const kf = KW_FILES[key];
+  const raw = (DATA.keywords[key] && DATA.keywords[key].rows) || [];
+  const rows = raw.map((r, i) => { const o = {No: String(i + 1)}; kf.cols.forEach(c => o[c] = String(r[c] ?? "")); return o; });
+  S.kw[key] = {saved: clone(rows), full: clone(rows), orig: clone(rows), group: "전체", query: ""};
+}
+for (const key of ["system", "tag"]) {
+  const p = DATA.prompts[key] || {name: key === "system" ? "system_prompt.md" : "tag_prompt.md", text: "", versions: []};
+  S.pr[key] = {name: p.name, saved: p.text, text: p.text, versions: p.versions || [], sel: -1, mode: "편집", compareTo: "", version: ""};
+}
+S.res = DATA.results.map(r => ({...r, active: null, query: "", sel: null}));
+
+// =====================================================================
+// 상단 단계 탭
+// =====================================================================
+function go(step) {
+  S.step = step;
+  document.querySelectorAll("#steps button").forEach(b => b.classList.toggle("on", b.dataset.step === step));
+  for (const p of ["setup", "keyword", "prompt", "run"]) $("page-" + p).classList.toggle("hidden", p !== step);
+  if (step === "run") renderRunCfg();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll("#steps button").forEach(b => b.onclick = () => go(b.dataset.step));
+
+// =====================================================================
+// STEP 0 분석 설정
+// =====================================================================
+const tableCount = s => (SCHEMAS.find(x => x[0] === s) || [s, 0])[1];
+const totalTables = list => list.reduce((a, s) => a + tableCount(s), 0);
+const ordered = list => SCHEMAS.map(x => x[0]).filter(s => list.includes(s));
+function schemaLabel(list) {
+  return list.length ? `${ordered(list).join(", ")} · 테이블 ${fmt(totalTables(list))}개` : "선택 안 함";
+}
+function coreTechBadge(v) {
+  if (v === "O") return "<span class='otag o'>O · 탐지함</span>";
+  if (v === "X") return "<span class='otag x'>X · 탐지 안 함</span>";
+  return "<span class='otag none'>선택 필요</span>";
+}
+function settingRows() {
+  const kw = {O: "keywords.txt (공통 * + 테이블 시스템) + keywords_core_tech.txt", X: "keywords.txt (공통 * + 테이블 시스템)"}[S.coreTech] || "-";
+  return `<div class="kv"><span class="k">스키마</span><span class="v">${esc(schemaLabel(S.schema))}</span>` +
+         `<span class="k">LLM 모델</span><span class="v">${esc(S.model)}</span>` +
+         `<span class="k">추론 정도</span><span class="v">${esc(S.effort)}</span>` +
+         `<span class="k">국가핵심기술</span><span class="v">${coreTechBadge(S.coreTech)}</span>` +
+         `<span class="k">키워드</span><span class="v">${kw}</span></div>`;
+}
+function renderSetup() {
+  const all = SCHEMAS.map(x => x[0]);
+  $("schemaChips").innerHTML = all.map(s => `<label class="${S.schema.includes(s) ? "on" : ""}"><input type="checkbox" value="${s}">${s}</label>`).join("");
+  $("schemaChips").querySelectorAll("label").forEach(l => l.onclick = e => {
+    e.preventDefault();
+    const s = l.querySelector("input").value;
+    S.schema = S.schema.includes(s) ? S.schema.filter(x => x !== s) : [...S.schema, s];
+    renderSetup();
+  });
+  $("schemaNote").className = "schemanote" + (S.schema.length ? "" : " warn");
+  $("schemaNote").textContent = S.schema.length ? `${S.schema.length}개 스키마 · 테이블 수: ${fmt(totalTables(S.schema))}개` : "스키마를 1개 이상 고르세요";
+  $("allBtn").textContent = all.every(s => S.schema.includes(s)) ? "전체 해제" : "전체 선택";
+  $("coreTech").innerHTML = CORE_TECH_CHOICES.map(([v, t, d]) =>
+    `<label class="${S.coreTech === v ? "on" : ""}" data-v="${v}"><input type="radio" name="ct" ${S.coreTech === v ? "checked" : ""}>` +
+    `<span><b>${esc(t)}</b>${esc(d)}</span></label>`).join("");
+  $("coreTech").querySelectorAll("label").forEach(l => l.onclick = e => {
+    e.preventDefault();
+    if (S.coreTech !== l.dataset.v) { S.coreTech = l.dataset.v; S.kwTab = "general"; renderKeywordPage(); }
+    renderSetup();
+  });
+  $("effort").innerHTML = EFFORTS.map(v => `<label class="${S.effort === v ? "on" : ""}" data-v="${v}"><input type="radio">${v}</label>`).join("");
+  $("effort").querySelectorAll("label").forEach(l => l.onclick = e => { e.preventDefault(); S.effort = l.dataset.v; renderSetup(); });
+  const steps = {O: [["국가핵심기술(HBM) 탐지", true], ["포함 테이블만 키워드 매칭", false], ["민감 판정", false], ["고위험 태깅 (L1 규칙)", true]],
+                 X: [["키워드 매칭", false], ["민감 판정", false], ["고위험 태깅 (LLM)", false]]}[S.coreTech];
+  const flow = steps ? steps.map(([n, on]) => `<span class="s${on ? " on" : ""}">${n}</span>`).join("<i>→</i>")
+                     : "<span class='muted'>국가핵심기술 탐지 여부를 고르면 처리 흐름이 표시됩니다.</span>";
+  $("setupSummary").innerHTML = `<div class="summary"><h4>설정 요약</h4>${settingRows()}` +
+    `<div style="border-top:1px solid #eef0f4;margin:14px 0 10px"></div><div class="muted" style="font-weight:700">처리 흐름</div><div class="flow">${flow}</div></div>`;
+}
+$("model").innerHTML = MODELS.map(m => `<option>${m}</option>`).join("");
+$("model").onchange = e => { S.model = e.target.value; renderSetup(); };
+$("allBtn").onclick = () => {
+  const all = SCHEMAS.map(x => x[0]);
+  S.schema = all.every(s => S.schema.includes(s)) ? [] : [...all];
+  renderSetup();
+};
+$("setupNext").onclick = () => {
+  if (!S.schema.length) return toast("warning", "스키마를 1개 이상 선택해 주세요.");
+  if (!S.coreTech) return toast("warning", "국가핵심기술 탐지 여부(O/X)를 선택해 주세요.");
+  go("keyword");
+};
+
+// =====================================================================
+// 공통 표 (Gradio Dataframe 모양)
+// =====================================================================
+const ICON_COPY = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+const ICON_FULL = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>`;
+function tableHtml({cols, widths, rows, cellBg, editableFrom, lockFirst, clickable, selKey}) {
+  // rows: [{key, cells: [...]}]
+  const head = cols.map((c, i) => `<th style="width:${widths[i]}">${esc(c)}${lockFirst && i === 0 ? "<span class='lockhead'>🔒︎</span>" : ""}</th>`).join("");
+  const body = rows.length ? rows.map(r =>
+    `<tr data-key="${esc(r.key)}" class="${clickable ? "click" : ""}${selKey === r.key ? " sel" : ""}">` + r.cells.map((v, i) => {
+      const bg = cellBg ? cellBg(r, i) : "";
+      const style = bg ? ` class="paint" style="--paint:${bg.split(";")[0]};${bg.split(";").slice(1).join(";")}"` : "";
+      const edit = editableFrom !== undefined && i >= editableFrom ? ` contenteditable="plaintext-only" data-col="${i}"` : "";
+      return `<td${style}${edit}>${esc(v)}</td>`;
+    }).join("") + "</tr>").join("")
+    : `<tr><td class="empty" colspan="${cols.length}">표시할 행이 없습니다</td></tr>`;
+  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+function copyText(text) {
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
+    () => toast("info", "표 내용을 클립보드에 복사했습니다."), () => toast("warning", "클립보드에 복사하지 못했습니다."));
+}
+function toggleFull(box) { box.classList.toggle("fullscreen"); }
+
+// =====================================================================
+// STEP 1 키워드 관리 (편집은 화면에서만)
+// =====================================================================
+function changeStatus(kf, st) {             // No → 신규 / 수정 / 유지
+  const o = new Map(st.orig.map(r => [r.No, r]));
+  const out = {};
+  for (const r of st.full) {
+    const old = o.get(r.No);
+    out[r.No] = !old ? "신규" : kf.cols.some(c => (r[c] ?? "") !== (old[c] ?? "")) ? "수정" : "유지";
+  }
+  return out;
+}
+const activeRows = (kf, rows) => rows.filter(r => r.history !== "삭제" && r[kf.keyword].trim() !== "");
+const groupName = (kf, v) => kf.group === "sys_cd" && v === "*" ? "공통(*)" : v;
+function findProblems(kf, rows) {           // [{No, col, msg}] 저장을 막는 칸
+  const trimmed = rows.map(r => { const o = {No: r.No}; kf.cols.forEach(c => o[c] = (r[c] || "").trim()); return o; });
+  const filled = trimmed.filter(r => kf.cols.some(c => r[c] !== ""));
+  const out = [];
+  for (const col of kf.required) for (const r of filled) if (r[col] === "") out.push({No: r.No, col, msg: `${col} 비어 있음`});
+  const active = filled.filter(r => r.history !== "삭제" && r[kf.keyword] !== "");
+  const seen = {};
+  for (const r of active) { const k = kf.unique.map(c => r[c]).join("\u0001"); (seen[k] = seen[k] || []).push(r); }
+  for (const list of Object.values(seen)) if (list.length > 1)
+    for (const r of list) out.push({No: r.No, col: kf.keyword, msg: `'${r[kf.keyword]}' 중복 (${kf.unique.slice(0, -1).join(" · ")} 같음)`});
+  return out;
+}
+function kwSummary(kf, st) {
+  const active = activeRows(kf, st.full);
+  const terms = active.flatMap(r => r.equivalent_terms.split("|").map(t => t.trim())).filter(t => t);
+  const groups = [...new Set(active.map(r => r[kf.group]).filter(g => g))].sort();
+  const stat = Object.values(changeStatus(kf, st));
+  const n = {신규: stat.filter(s => s === "신규").length, 수정: stat.filter(s => s === "수정").length};
+  const removed = st.orig.filter(o => !st.full.some(r => r.No === o.No)).length;
+  const nChange = n.신규 + n.수정 + removed;
+  const names = groups.slice(0, 5).map(g => groupName(kf, g)).join(" · ") + (groups.length > 5 ? " …" : "");
+  const card = (t, v, s, hl) => `<div class="card${hl ? " amb" : ""}"><div class="l">${t}</div><div class="v">${v}</div><div class="s">${esc(s)}</div></div>`;
+  const cards = `<div class="cards">${card(kf.groupLabel, groups.length, names, false)}${card("적용 중 키워드", active.length, "history가 '삭제'인 행 제외", false)}` +
+    `${card("유사어 포함 매칭 단어", active.length + terms.length, `${kf.keyword} + equivalent_terms`, false)}` +
+    `${card("저장 안 된 변경", nChange, `신규 ${n.신규} · 수정 ${n.수정}`, nChange > 0)}</div>`;
+  const bar = nChange ? `<span class='badge' style='background:#fdf3e1;color:#c98111'>변경 ${nChange}건</span> 신규 ${n.신규} · 수정 ${n.수정} — 저장하면 이전 파일은 data/backup/에 보관됩니다`
+                      : "<span class='muted'>저장 안 된 변경 없음</span>";
+  const probs = findProblems(kf, st.full);
+  const msg = probs.length ? `⚠ <b>저장 전에 고쳐야 할 칸 ${probs.length}개</b> (빨간 칸): ` + esc(probs.slice(0, 6).map(p => `No ${p.No} ${p.msg}`).join(" · ")) : "";
+  return {cards, bar, msg, nChange};
+}
+function groupChoices(kf, st) {
+  const active = activeRows(kf, st.full);
+  const counts = {};
+  active.forEach(r => { const g = r[kf.group]; if (g) counts[g] = (counts[g] || 0) + 1; });
+  return [[`전체 (${active.length})`, "전체"], ...Object.keys(counts).sort().map(g => [`${groupName(kf, g)} (${counts[g]})`, g])];
+}
+function renderKeywordPage() {
+  const showCore = S.coreTech === "O";
+  if (!showCore) S.kwTab = "general";
+  $("kwNote").innerHTML = showCore ? "<div class='muted' style='margin:2px 0 14px;padding-left:12px'>국가핵심기술 탐지 <b>O</b> — 일반 키워드(sys_cd가 <b>*</b>이거나 테이블의 시스템코드와 같은 것)와 국가핵심기술 키워드 전체가 판정에 쓰입니다.</div>" : "";
+  const tabs = showCore ? ["general", "core"] : ["general"];
+  $("kwTabs").innerHTML = tabs.map(t => `<button class="${S.kwTab === t ? "on" : ""}" data-t="${t}">${KW_FILES[t].name}</button>`).join("");
+  $("kwTabs").querySelectorAll("button").forEach(b => b.onclick = () => { S.kwTab = b.dataset.t; renderKeywordPage(); });
+  renderKwEditor();
+}
+function renderKwEditor() {
+  const key = S.kwTab, kf = KW_FILES[key], st = S.kw[key];
+  const sum = kwSummary(kf, st);
+  const choices = groupChoices(kf, st);
+  if (!choices.some(c => c[1] === st.group)) st.group = "전체";
+  $("kwEditor").innerHTML = `
+    <div class="col" style="gap:16px">
+      <div class="inset" style="padding-top:18px" id="kwCards">${sum.cards}</div>
+      <div class="search"><input id="kwQuery" placeholder="🔍 ${kf.hint} 검색" value="${esc(st.query)}"></div>
+      <div class="blk"><span class="blklabel" style="font-size:14px;color:#4b5565">${kf.groupLabel}</span>
+        <div class="chips" id="kwGroups">${choices.map(([l, v]) => `<label class="${st.group === v ? "on" : ""}" data-v="${esc(v)}">${esc(l)}</label>`).join("")}</div></div>
+      <div id="kwMsg" class="inset" style="${sum.msg ? "" : "display:none"}">${sum.msg}</div>
+      <div id="kwBox">
+        <div class="tblhead"><span class="lbl">셀을 눌러 편집 · 초록 = 신규, 노랑 = 수정, 회색 = history '삭제', 빨강 = 저장 전에 고칠 칸</span>
+          <button class="btn" style="min-width:90px" id="kwAdd">＋ 행 추가</button>
+          <button class="icon" id="kwCopy" title="복사">${ICON_COPY}</button><button class="icon" id="kwFull" title="크게 보기">${ICON_FULL}</button></div>
+        <div class="tbl" style="max-height:520px" id="kwTable"></div>
+      </div>
+    </div>
+    <div class="actionbar"><span class="grow" id="kwBar">${sum.bar}</span>
+      <button class="btn" style="min-width:150px" id="kwRevert">↺ 원본으로 되돌리기</button>
+      <button class="btn" style="min-width:80px" id="kwSave">💾 저장</button>
+      <button class="btn primary" style="min-width:160px" id="kwNext">다음: 프롬프트 편집 →</button></div>`;
+  renderKwTable();
+  $("kwQuery").oninput = e => { st.query = e.target.value; renderKwTable(); };
+  $("kwGroups").querySelectorAll("label").forEach(l => l.onclick = () => { st.group = l.dataset.v; renderKwEditor(); });
+  $("kwAdd").onclick = () => {
+    const no = String(st.full.reduce((m, r) => Math.max(m, +r.No), 0) + 1);
+    const row = {No: no}; kf.cols.forEach(c => row[c] = "");
+    if (st.group !== "전체") row[kf.group] = st.group;
+    st.full.push(row);
+    toast("info", `No ${no} 행을 추가했습니다. 표 아래쪽(초록색 행)에서 입력하세요.`);
+    renderKwEditor();
+    const box = $("kwTable"); box.scrollTop = box.scrollHeight;
+  };
+  $("kwCopy").onclick = () => copyText([["No", ...kf.cols].join("\t"), ...visibleKwRows(kf, st).map(r => [r.No, ...kf.cols.map(c => r[c])].join("\t"))].join("\n"));
+  $("kwFull").onclick = () => toggleFull($("kwBox"));
+  $("kwRevert").onclick = () => { st.full = clone(st.saved); st.orig = clone(st.saved); renderKwEditor(); };
+  $("kwSave").onclick = () => {
+    const probs = findProblems(kf, st.full);
+    if (probs.length) return toast("error", `빨간 칸 ${probs.length}개를 먼저 고쳐 주세요.`);
+    const cleaned = st.full.map(r => { const o = {No: r.No}; kf.cols.forEach(c => o[c] = (r[c] || "").trim()); return o; })
+                           .filter(r => kf.cols.some(c => r[c] !== ""));
+    const badSep = cleaned.filter(r => /[\/,]/.test(r.equivalent_terms));
+    if (badSep.length) toast("warning", "equivalent_terms에 '/' 또는 ','가 있습니다. 여러 표현은 '|'로 구분해야 합니다: " + badSep.slice(0, 5).map(r => r[kf.keyword]).join(", "));
+    const same = cleaned.length === st.saved.length && cleaned.every((r, i) => kf.cols.every(c => r[c] === (st.saved[i][c] || "").trim()));
+    if (same) { toast("info", "변경된 내용이 없어 저장하지 않았습니다."); return; }
+    const renum = cleaned.map((r, i) => ({...r, No: String(i + 1)}));
+    st.saved = clone(renum); st.full = clone(renum); st.orig = clone(renum);
+    toast("info", `${kf.file} 저장 완료 (${renum.length}행, 이전 파일은 data/backup/에 보관)`);
+    renderKwEditor();
+  };
+  $("kwNext").onclick = () => {
+    for (const k of Object.keys(KW_FILES)) {
+      if (k === "core" && S.coreTech !== "O") continue;
+      const n = kwSummary(KW_FILES[k], S.kw[k]).nChange;
+      if (n) toast("warning", `${KW_FILES[k].name}에 저장하지 않은 변경 ${n}건이 있습니다. 저장해야 실행에 반영됩니다.`);
+    }
+    go("prompt");
+  };
+}
+function visibleKwRows(kf, st) {
+  const status = changeStatus(kf, st);
+  let rows = st.full;
+  if (st.group !== "전체") rows = rows.filter(r => r[kf.group] === st.group || status[r.No] === "신규");
+  const q = st.query.toLowerCase();
+  if (q) rows = rows.filter(r => status[r.No] === "신규" || kf.cols.some(c => (r[c] || "").toLowerCase().includes(q)));
+  return rows;
+}
+function renderKwTable() {
+  const kf = KW_FILES[S.kwTab], st = S.kw[S.kwTab];
+  const status = changeStatus(kf, st);
+  const bad = new Set(findProblems(kf, st.full).map(p => p.No + "\u0001" + p.col));
+  const rows = visibleKwRows(kf, st).map(r => ({key: r.No, row: r, cells: [r.No, ...kf.cols.map(c => r[c])]}));
+  const cellBg = (r, i) => {
+    const col = i === 0 ? "No" : kf.cols[i - 1];
+    if (bad.has(r.row.No + "\u0001" + col)) return "#fdecec;color:#d8434b;font-weight:700";
+    if (r.row.history === "삭제") return "#f3f4f6;color:#9aa1ad";
+    return ROW_COLORS[status[r.row.No]] || "";
+  };
+  const box = $("kwTable");
+  box.innerHTML = tableHtml({cols: ["No", ...kf.cols], widths: kf.widths, rows, cellBg, editableFrom: 1, lockFirst: true});
+  box.querySelectorAll("td[contenteditable]").forEach(td => {
+    td.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); td.blur(); } });
+    td.addEventListener("input", () => {                  // 입력하는 동안: 값만 반영하고 요약·하단 바를 갱신
+      const no = td.parentElement.dataset.key, col = kf.cols[+td.dataset.col - 1];
+      const row = st.full.find(r => r.No === no);
+      row[col] = td.textContent.replace(/\n/g, " ");
+      const sum = kwSummary(kf, st);
+      $("kwCards").innerHTML = sum.cards; $("kwBar").innerHTML = sum.bar;
+    });
+    td.addEventListener("blur", () => {                   // 칸을 벗어나면: 색·문제 칸·분류 버튼까지 다시 그린다
+      const y = box.scrollTop;
+      renderKwEditor(); $("kwTable").scrollTop = y;
+    });
+  });
+}
+
+// =====================================================================
+// STEP 2 프롬프트 편집 (편집은 화면에서만)
+// =====================================================================
+function splitSections(text) {             // [[제목, 시작 줄, 끝 줄]] — '# '로 시작하는 줄마다 새 구역
+  const lines = text.split("\n");
+  let starts = lines.map((l, i) => l.startsWith("# ") ? i : -1).filter(i => i >= 0);
+  if (!starts.length || starts[0] !== 0) starts = [0, ...starts];
+  return starts.map((s, k) => [lines[s].startsWith("# ") ? lines[s].slice(2).trim() : "(머리말)", s, k + 1 < starts.length ? starts[k + 1] : lines.length]);
+}
+function sectionText(text, idx) {
+  if (idx < 0) return text;
+  const secs = splitSections(text);
+  if (idx >= secs.length) return text;
+  return text.split("\n").slice(secs[idx][1], secs[idx][2]).join("\n");
+}
+function replaceSection(text, idx, part) {
+  if (idx < 0) return part;
+  const lines = text.split("\n"), [, s, e] = splitSections(text)[idx];
+  return [...lines.slice(0, s), ...part.split("\n"), ...lines.slice(e)].join("\n");
+}
+function diffLines(a, b) {                 // 줄 단위 비교 → [[' '|'-'|'+', 줄]]
+  const n = a.length, m = b.length;
+  const dp = Array.from({length: n + 1}, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { out.push([" ", a[i]]); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) out.push(["-", a[i++]]);
+    else out.push(["+", b[j++]]);
+  }
+  while (i < n) out.push(["-", a[i++]]);
+  while (j < m) out.push(["+", b[j++]]);
+  return out;
+}
+function diffHtml(oldText, newText, title) {   // 바뀐 줄만(앞뒤 2줄 포함): 초록 = 추가, 빨강 = 삭제
+  const d = diffLines(oldText.split("\n"), newText.split("\n"));
+  const keep = d.map((x, i) => d.slice(Math.max(0, i - 2), i + 3).some(y => y[0] !== " "));
+  const rows = []; let gap = true;
+  d.forEach(([t, l], i) => {
+    if (!keep[i]) { gap = true; return; }
+    if (gap) { rows.push("<div style='color:#8a93a5;margin-top:8px'>⋯</div>"); gap = false; }
+    const s = esc(l) || "&nbsp;";
+    if (t === "+") rows.push(`<div style='background:#e3f6ec;color:#1f6b4b'>+ ${s}</div>`);
+    else if (t === "-") rows.push(`<div style='background:#fdecec;color:#b4323a;text-decoration:line-through'>- ${s}</div>`);
+    else rows.push(`<div style='color:#5b6577'>&nbsp; ${s}</div>`);
+  });
+  const body = d.some(x => x[0] !== " ") ? rows.join("") : "<div class='muted'>바뀐 줄이 없습니다.</div>";
+  return `<div class="muted" style="margin-bottom:6px">${esc(title)}</div><div class="diff">${body}</div>`;
+}
+function mdLine(line) {                    // 편집 칸 글자 색 (마크다운 제목 · 굵게 · 목록)
+  if (line.startsWith("#")) { const m = line.match(/^(#+\s?)(.*)$/); return `<span class="md-hm">${esc(m[1])}</span><span class="md-h">${esc(m[2])}</span>`; }
+  let s = esc(line).replace(/\*\*(.+?)\*\*/g, "<span class='md-bm'>**</span><span class='md-b'>$1</span><span class='md-bm'>**</span>");
+  return s.replace(/^(\s*)([-*]|\d+\.)(\s)/, "$1<span class='md-li'>$2</span>$3");
+}
+function promptInfo(p) {
+  const mark = p.text !== p.saved ? "<span class='badge' style='background:#fdf3e1;color:#c98111'>수정됨 · 저장 안 됨</span>"
+                                  : "<span class='badge' style='background:#e6f6ef;color:#1f9d6b'>저장본과 같음</span>";
+  return `${mark} <span class="muted">${esc(p.name)} · ${fmt(p.text.length)}자</span>`;
+}
+function promptBar() {
+  const changed = Object.keys(S.pr).filter(k => S.pr[k].text !== S.pr[k].saved).map(k => PROMPT_TITLES[k]);
+  return changed.length ? "<span class='badge' style='background:#fdf3e1;color:#c98111'>저장 안 된 변경</span> " + changed.join(", ") + " — 저장하면 이전 버전은 prompts/backup/에 보관됩니다"
+                        : "<span class='muted'>저장 안 된 변경 없음</span>";
+}
+function renderPromptPage() {
+  $("prTabs").innerHTML = Object.keys(PROMPT_TITLES).map(k => `<button class="${S.prTab === k ? "on" : ""}" data-k="${k}">${PROMPT_TITLES[k]}</button>`).join("");
+  $("prTabs").querySelectorAll("button").forEach(b => b.onclick = () => { S.prTab = b.dataset.k; renderPromptPage(); });
+  const p = S.pr[S.prTab];
+  const secs = [["전체 보기", -1], ...splitSections(p.text).map((s, i) => [s[0], i])];
+  $("prEditor").innerHTML = `
+    <div class="row" style="padding-top:8px">
+      <div style="flex:1;min-width:180px"><div class="outline" id="prOutline">${secs.map(([t, i]) => `<div class="${p.sel === i ? "on" : ""}" data-i="${i}">${esc(t)}</div>`).join("")}</div></div>
+      <div class="col" style="flex:4;gap:16px">
+        <div class="row" style="align-items:center;padding:4px 12px 0"><div style="flex:1" id="prInfo">${promptInfo(p)}</div>
+          <div class="seg" id="prMode">${["편집", "변경 비교"].map(m => `<label class="${p.mode === m ? "on" : ""}" data-m="${m}">${m}</label>`).join("")}</div></div>
+        <div id="prBody"></div>
+      </div>
+      <div class="col" style="flex:1;min-width:230px;gap:16px">
+        <div class="blk" style="padding:12px"><span class="blklabel" style="font-size:14px;color:#4b5565">이전 버전 (prompts/backup)</span>
+          <div class="select"><select id="prVersion"><option value=""></option>${p.versions.map((v, i) => `<option value="${i}" ${String(i) === p.version ? "selected" : ""}>${esc(v.label)}</option>`).join("")}</select></div></div>
+        <button class="btn block" id="prCompare">비교</button>
+        <button class="btn block" id="prRestore">복원</button>
+        <div class="muted" style="line-height:1.9">복원하면 편집 칸에 불러오기만 합니다. 저장해야 파일에 반영됩니다.</div>
+      </div>
+    </div>`;
+  renderPromptBody();
+  $("prBar").innerHTML = promptBar();
+  $("prOutline").querySelectorAll("div").forEach(d => d.onclick = () => { p.sel = +d.dataset.i; renderPromptPage(); });
+  $("prMode").querySelectorAll("label").forEach(l => l.onclick = () => { p.mode = l.dataset.m; renderPromptPage(); });
+  $("prVersion").onchange = e => { p.version = e.target.value; };
+  $("prCompare").onclick = () => {
+    if (p.version === "") return toast("error", "비교할 이전 버전을 고르세요.");
+    p.compareTo = p.version; p.mode = "변경 비교"; renderPromptPage();
+  };
+  $("prRestore").onclick = () => {
+    if (p.version === "") return toast("error", "복원할 이전 버전을 고르세요.");
+    p.text = p.versions[+p.version].text; p.mode = "편집"; p.sel = -1; p.compareTo = "";
+    toast("info", "이전 버전을 편집 칸에 불러왔습니다. 저장해야 파일에 반영됩니다.");
+    renderPromptPage();
+  };
+}
+function renderPromptBody() {
+  const p = S.pr[S.prTab];
+  if (p.mode === "변경 비교") {
+    const v = p.compareTo !== "" ? p.versions[+p.compareTo] : null;
+    $("prBody").innerHTML = diffHtml(v ? v.text : p.saved, p.text, v ? `비교 대상: 이전 버전 ${v.label}` : "비교 대상: 저장된 파일");
+    return;
+  }
+  const part = sectionText(p.text, p.sel);
+  $("prBody").innerHTML = `<div class="editor"><div class="rows" id="prRows"></div><textarea id="prText" spellcheck="false"></textarea></div>`;
+  const ta = $("prText");
+  ta.value = part;
+  const paint = () => {
+    $("prRows").innerHTML = ta.value.split("\n").map((l, i) => `<div class="ln"><span class="no">${i + 1}</span><span class="tx">${mdLine(l) || " "}</span></div>`).join("");
+    ta.style.height = $("prRows").offsetHeight - 8 + "px";
+  };
+  paint();
+  ta.addEventListener("input", () => {
+    p.text = replaceSection(p.text, p.sel, ta.value);
+    paint();
+    $("prInfo").innerHTML = promptInfo(p);
+    $("prBar").innerHTML = promptBar();
+  });
+  ta.addEventListener("blur", () => {                     // 제목 줄을 고쳤으면 목차도 다시 그린다
+    const titles = [...$("prOutline").children].map(d => d.textContent).slice(1).join("\n");
+    if (titles !== splitSections(p.text).map(s => s[0]).join("\n")) {
+      const y = document.querySelector(".editor").scrollTop; renderPromptPage(); document.querySelector(".editor").scrollTop = y;
+    }
+  });
+}
+$("prRevert").onclick = () => {
+  for (const p of Object.values(S.pr)) { p.text = p.saved; p.sel = -1; p.mode = "편집"; p.compareTo = ""; }
+  renderPromptPage();
+};
+$("prSave").onclick = () => {
+  const changed = Object.values(S.pr).filter(p => p.text !== p.saved);
+  if (!changed.length) return toast("info", "변경된 내용이 없어 저장하지 않았습니다.");
+  const now = new Date(), pad = n => String(n).padStart(2, "0");
+  const label = `${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  for (const p of changed) { p.versions.unshift({label, text: p.saved}); p.saved = p.text; p.version = ""; }
+  toast("info", `${changed.map(p => p.name).join(", ")} 저장 완료 (이전 버전은 prompts/backup/에 보관)`);
+  renderPromptPage();
+};
+$("prNext").onclick = () => {
+  if (Object.values(S.pr).some(p => p.text !== p.saved)) toast("warning", "저장하지 않은 프롬프트 변경이 있습니다. 저장해야 실행에 반영됩니다.");
+  go("run");
+};
+
+// =====================================================================
+// STEP 3 실행 · 결과 (실행을 누르면 미리 수행한 결과를 바로 보여 준다)
+// =====================================================================
+function renderRunCfg() { $("runCfg").innerHTML = `<div class="runcfg"><h4>실행 설정</h4>${settingRows()}</div>`; }
+function stageHtml() {
+  const names = S.coreTech === "O" ? ["준비", "탐지", "판정", "엑셀 저장", "완료"] : ["준비", "판정", "엑셀 저장", "완료"];
+  const cur = S.ran ? names.length - 1 : -1;
+  const chips = names.map((n, i) => `<div style="flex:1;text-align:center;padding:6px 2px;border-radius:6px;font-size:12px;font-weight:700;` +
+    `background:${i === cur ? "#2f5bea" : i < cur ? "#e6f6ef" : "#eef0f3"};color:${i === cur ? "#fff" : i < cur ? "#1f9d6b" : "#5b6577"}">${n}</div>`).join("");
+  const total = S.res.reduce((a, r) => a + r.rows.length, 0);
+  const done = S.ran ? total : 0;
+  return `<div style="display:flex;gap:6px;margin-bottom:8px">${chips}</div>` +
+    `<div style="height:8px;background:#e8ecf3;border-radius:4px;overflow:hidden"><div style="height:100%;width:${S.ran ? 100 : 0}%;background:#2f5bea"></div></div>` +
+    `<div class="muted" style="margin-top:6px">판정 ${fmt(done)} / ${fmt(S.ran ? total : 0)} 테이블</div>`;
+}
+const rowValue = (r, c) => r[c] ?? "";
+function resultCounts(res) {
+  const c = {sensitive: 0, "non-sensitive": 0, error: 0, needs_review: 0};
+  for (const r of res.rows) { c[r.decision] = (c[r.decision] || 0) + 1; if (r.needs_review === "True") c.needs_review++; }
+  return c;
+}
+function filteredRows(res) {
+  let rows = res.rows;
+  if (res.active === "review") rows = rows.filter(r => r.needs_review === "True");
+  else if (res.active) rows = rows.filter(r => r.decision === res.active);
+  return rows;
+}
+function viewCells(r) {
+  const conf = parseFloat(r.confidence);
+  return [r.schema, r.table_name, r.locked === "True" ? "🔒" : "", DECISION_LABEL[r.decision] || r.decision,
+          r.needs_review === "True" ? "검토 필요" : "", r.sensitive_columns, r.row_conditions,
+          (r.high_risk_tag || "").split("|").join(" · "), isNaN(conf) ? "" : String(Math.round(conf * 100) / 100)];
+}
+function tagHtml(res) {
+  if (!res || !S.ran) return "<div class='muted'>실행이 끝나면 고위험 유형 분포가 표시됩니다.</div>";
+  const sens = res.rows.filter(r => r.decision === "sensitive");
+  const counts = {};
+  sens.forEach(r => (r.high_risk_tag || "").split("|").map(t => t.trim()).filter(t => t).forEach(t => counts[t] = (counts[t] || 0) + 1));
+  const total = Math.max(Object.values(counts).reduce((a, b) => a + b, 0), 1);
+  let colors;
+  if (Object.keys(counts).every(t => t in TAG_COLORS)) colors = TAG_COLORS;
+  else { colors = {}; Object.entries(counts).sort((a, b) => b[1] - a[1]).forEach(([t], i) => colors[t] = EXTRA_TAG_COLORS[i % EXTRA_TAG_COLORS.length]); }
+  const bar = Object.entries(colors).map(([t, c]) => `<div title="${esc(t)} ${counts[t] || 0}" style="width:${((counts[t] || 0) / total * 100).toFixed(1)}%;background:${c}"></div>`).join("");
+  const legend = Object.entries(colors).map(([t, c]) => `<span style="margin-right:10px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${c}"></span> ${esc(t)} ${counts[t] || 0}</span>`).join(" ");
+  return `<div style="display:flex;justify-content:space-between"><b>고위험 유형 분포</b><span class="muted">민감 ${sens.length}건 기준 · 복수 태그</span></div>` +
+    `<div style="display:flex;height:10px;border-radius:5px;overflow:hidden;background:#eef0f3;margin:8px 0">${bar}</div><div class="muted">${legend}</div>`;
+}
+function renderRunPage() {
+  $("stage").innerHTML = stageHtml();
+  $("resTabs").innerHTML = S.res.map((r, i) => `<button class="${S.resTab === i ? "on" : ""}" data-i="${i}">${esc(r.label)}</button>`).join("") ||
+    "<button class='on'>수행 결과</button>";
+  $("resTabs").querySelectorAll("button[data-i]").forEach(b => b.onclick = () => { S.resTab = +b.dataset.i; S.detailOpen = false; renderRunPage(); });
+  const res = S.res[S.resTab];
+  const counts = res && S.ran ? resultCounts(res) : null;
+  const total = counts ? Math.max(counts.sensitive + counts["non-sensitive"] + counts.error, 1) : 1;
+  $("kpis").innerHTML = KPI.map(([k, name, cls]) => {
+    if (!counts) return `<button class="kpi ${cls}" data-k="${k}">${name}\n-</button>`;
+    const n = counts[k === "review" ? "needs_review" : k] || 0;
+    return `<button class="kpi ${cls}${res.active === k ? " on" : ""}" data-k="${k}">${name}${res.active === k ? " ✓" : ""}\n${fmt(n)}건  (${Math.floor(n * 100 / total)}%)</button>`;
+  }).join("");
+  $("kpis").querySelectorAll("button").forEach(b => b.onclick = () => {
+    if (!counts) return;
+    res.active = res.active === b.dataset.k ? null : b.dataset.k; S.detailOpen = false; renderRunPage();
+  });
+  $("tagDist").innerHTML = tagHtml(res);
+  $("dlBtn").disabled = !(res && S.ran);
+  $("dlBtn").textContent = res && S.ran ? `⬇ 다운로드 (${sizeLabel(new Blob([resultCsv(res)]).size)})` : "⬇ 다운로드 (결과 없음)";
+  renderResTable();
+  $("detailCol").classList.toggle("hidden", !S.detailOpen);
+}
+function renderResTable() {
+  const res = S.res[S.resTab];
+  let rows = res && S.ran ? filteredRows(res) : [];
+  const q = res ? res.query.toLowerCase() : "";
+  const view = rows.map(r => ({key: r.table_id, r, cells: viewCells(r)}))
+                   .filter(x => !q || x.cells.some(v => String(v).toLowerCase().includes(q)));
+  const cellBg = (x, i) => i === 3 ? (DECISION_STYLE[x.cells[3]] || "") : i === 4 && x.cells[4] ? "#fdf3e1;color:#c98111;font-weight:700" : "";
+  $("resTable").innerHTML = `<div id="resBox"><div class="tblhead"><span class="lbl">행을 누르면 오른쪽에 상세가 열립니다</span>
+      <input class="tsearch" id="resSearch" placeholder="Search..." value="${esc(q)}">
+      <button class="icon" id="resCopy" title="복사">${ICON_COPY}</button><button class="icon" id="resFull" title="크게 보기">${ICON_FULL}</button></div>
+    <div class="tbl" style="max-height:560px" id="resGrid">${tableHtml({cols: RESULT_COLS, widths: RESULT_WIDTHS, rows: view, cellBg, clickable: true, selKey: S.detailOpen && res ? res.sel : null})}</div></div>`;
+  $("resSearch").oninput = e => { if (res) { res.query = e.target.value; renderResTable(); const s = $("resSearch"); s.focus(); s.setSelectionRange(s.value.length, s.value.length); } };
+  $("resCopy").onclick = () => copyText([RESULT_COLS.join("\t"), ...view.map(x => x.cells.join("\t"))].join("\n"));
+  $("resFull").onclick = () => toggleFull($("resBox"));
+  $("resGrid").querySelectorAll("tr.click").forEach(tr => tr.onclick = () => {
+    res.sel = tr.dataset.key; S.detailOpen = true;
+    $("detail").innerHTML = detailHtml(res.rows.find(r => r.table_id === res.sel));
+    $("detailCol").classList.remove("hidden");
+    $("resGrid").querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel")); tr.classList.add("sel");
+  });
+}
+function section(title, body, style = "") { return `<div style="margin-bottom:20px"><b>${title}</b><div style="margin-top:4px;${style}">${body}</div></div>`; }
+function detailHtml(r) {
+  const label = DECISION_LABEL[r.decision] || r.decision;
+  const conf = parseFloat(r.confidence) || 0;
+  const split = (s, sep) => (s || "").split(sep).map(x => x.trim()).filter(x => x);
+  const tagReasons = split(r.high_risk_tag_reason, " | ").map(x => `<div style="margin:3px 0">${esc(x)}</div>`).join("") || "-";
+  const conds = split(r.row_conditions, " | ").map(x => `<div style="background:#fafbfd;border:1px solid #e3e7ef;border-radius:6px;padding:6px 8px;margin:3px 0">${esc(x)}</div>`).join("") || "-";
+  const reviews = split(r.review_reason, " | ").map(x => `<div style="margin:3px 0">${esc(x)}</div>`).join("") || "-";
+  const lock = r.locked === "True" ? " <span title='잠금 테이블'>🔒</span>" : "";
+  const style = DECISION_STYLE[label] ? "background-color:" + DECISION_STYLE[label] : "";
+  return `<h3>${esc(r.table_name)}${lock}</h3><div class="muted">${esc(r.table_korean_name) || "-"}</div>` +
+    `<div class="muted">원천: ${esc(r.source_table) || "-"}</div>` +
+    `<div style="display:grid;grid-template-columns:80px 1fr;gap:6px 10px;margin:12px 0 20px;font-size:13px">` +
+    `<span class="muted">판정</span><span><span class="badge" style="${style}">${esc(label)}</span></span>` +
+    `<span class="muted">신뢰도</span><span><span style="display:inline-block;width:120px;height:8px;background:#e8ecf3;border-radius:4px;vertical-align:middle">` +
+    `<span style="display:block;height:100%;width:${(conf * 100).toFixed(0)}%;background:${conf < 0.7 ? "#c98111" : "#1f9d6b"};border-radius:4px"></span></span> ${conf.toFixed(2)}</span></div>` +
+    section("민감 컬럼", esc(r.sensitive_columns) || "-") + section("민감 행 조건", conds) +
+    section("매칭 키워드", esc(r.matched_keywords) || "-") + section("고위험 유형", tagReasons) +
+    section("판정 이유", esc(r.decision_reason) || "-") + section("추가 검토 필요 사항", reviews) +
+    (r.error ? section("error", esc(r.error), "color:#d8434b") : "");
+}
+function runLog() {
+  const now = new Date(), pad = n => String(n).padStart(2, "0");
+  const t = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const lines = [`${t} INFO 스키마 ${ordered(S.schema).join(", ")} · 모델 ${S.model} · reasoning_effort ${S.effort} · 국가핵심기술 ${S.coreTech}`];
+  for (const res of S.res) {
+    const c = resultCounts(res);
+    lines.push(`${t} INFO [${res.label}] 테이블 ${fmt(res.rows.length)}개 · 민감 ${c.sensitive} · 비민감 ${c["non-sensitive"]} · 에러 ${c.error} · 검토 필요 ${c.needs_review}`);
+  }
+  lines.push(`${t} INFO 완료`);
+  return lines.join("\n");
+}
+$("runBtn").onclick = () => {
+  if (!S.schema.length) return toast("error", "STEP 0에서 스키마를 1개 이상 선택해 주세요.");
+  if (!S.coreTech) return toast("error", "STEP 0에서 국가핵심기술 탐지 여부(O/X)를 선택해 주세요.");
+  if (!S.res.length) return toast("error", "시연 결과 데이터가 없습니다. build_show.py로 index.html을 다시 만들어 주세요.");
+  S.ran = true; S.detailOpen = false;
+  S.res.forEach(r => { r.active = null; r.query = ""; r.sel = null; });
+  const first = S.res.findIndex(r => S.schema.includes(r.schema));    // 고른 스키마의 결과 탭을 먼저 연다
+  S.resTab = first >= 0 ? first : 0;
+  $("log").value = runLog();
+  renderRunPage();
+};
+$("stopBtn").onclick = () => {};
+$("editSetup").onclick = () => go("setup");
+$("closeDetail").onclick = () => { S.detailOpen = false; $("detailCol").classList.add("hidden"); $("resGrid").querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel")); };
+$("logHd").onclick = () => { S.logOpen = !S.logOpen; $("log").classList.toggle("hidden", !S.logOpen); $("logArrow").textContent = S.logOpen ? "▼" : "◀"; };
+function resultCsv(res) {                   // 결과 탭 1개 → CSV 글자 (엑셀에서 바로 열리도록 BOM 포함)
+  const cell = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  return "\ufeff" + [res.columns.join(","), ...res.rows.map(r => res.columns.map(c => cell(rowValue(r, c))).join(","))].join("\r\n");
+}
+function sizeLabel(size) {                  // '6.0 KB' 같은 읽기 쉬운 크기
+  for (const unit of ["B", "KB", "MB", "GB"]) {
+    if (size < 1024 || unit === "GB") return unit === "B" ? `${size.toFixed(0)} B` : `${size.toFixed(1)} ${unit}`;
+    size /= 1024;
+  }
+}
+$("dlBtn").onclick = () => {                 // 지금 보고 있는 결과 탭을 CSV(엑셀에서 열림)로 내려받는다
+  const res = S.res[S.resTab];
+  if (!res || !S.ran) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([resultCsv(res)], {type: "text/csv;charset=utf-8"}));
+  a.download = `${res.schema}_result.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+// 첫 화면
+renderSetup();
+renderKeywordPage();
+renderPromptPage();
+renderRunPage();
+go("setup");
+</script>
+</body>
+</html>

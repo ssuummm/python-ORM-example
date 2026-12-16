@@ -1,0 +1,41 @@
+﻿schema	table_name	table_korean_name	sys_cd	decision	decision_reason	sensitive_columns	row_conditions	matched_keywords	high_risk_tag	high_risk_tag_reason	confidence	needs_review	review_reason	error
+scm	tb_scm_0001	SCM 샘플 테이블 1	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	기술노하우	기술노하우: 샘플 근거 문장	0.58	False		
+scm	tb_scm_0002	SCM 샘플 테이블 2	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.57	False		
+scm	tb_scm_0003	SCM 샘플 테이블 3	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.74	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0004	SCM 샘플 테이블 4	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price		K003:단가 | K009:출하	전략제품	전략제품: 샘플 근거 문장	0.91	False		
+scm	tb_scm_0005	SCM 샘플 테이블 5	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	전략제품	전략제품: 샘플 근거 문장	0.8	False		
+scm	tb_scm_0006	SCM 샘플 테이블 6	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.57	False		
+scm	tb_scm_0007	SCM 샘플 테이블 7	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.61	False		
+scm	tb_scm_0008	SCM 샘플 테이블 8	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price		K003:단가 | K009:출하	전략제품|영업기밀	전략제품: 샘플 근거 문장 | 영업기밀: 샘플 근거 문장	0.8	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0009	SCM 샘플 테이블 9	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	전략제품	전략제품: 샘플 근거 문장	0.79	False		
+scm	tb_scm_0010	SCM 샘플 테이블 10	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.78	False		
+scm	tb_scm_0011	SCM 샘플 테이블 11	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.95	False		
+scm	tb_scm_0012	SCM 샘플 테이블 12	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price		K003:단가 | K009:출하	영업기밀	영업기밀: 샘플 근거 문장	0.65	False		
+scm	tb_scm_0013	SCM 샘플 테이블 13	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.93	False		
+scm	tb_scm_0014	SCM 샘플 테이블 14	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.97	False		
+scm	tb_scm_0015	SCM 샘플 테이블 15	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	영업기밀|사업계획	영업기밀: 샘플 근거 문장 | 사업계획: 샘플 근거 문장	0.76	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0016	SCM 샘플 테이블 16	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price		K003:단가 | K009:출하	전략제품	전략제품: 샘플 근거 문장	0.93	False		
+scm	tb_scm_0017	SCM 샘플 테이블 17	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	전략제품|기술노하우	전략제품: 샘플 근거 문장 | 기술노하우: 샘플 근거 문장	0.75	False		
+scm	tb_scm_0018	SCM 샘플 테이블 18	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.75	False		
+scm	tb_scm_0019	SCM 샘플 테이블 19	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.85	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0020	SCM 샘플 테이블 20	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.9	False		
+scm	tb_scm_0021	SCM 샘플 테이블 21	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	사업계획|재무성과	사업계획: 샘플 근거 문장 | 재무성과: 샘플 근거 문장	0.7	False		
+scm	tb_scm_0022	SCM 샘플 테이블 22	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.64	False		
+scm	tb_scm_0023	SCM 샘플 테이블 23	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	기술노하우	기술노하우: 샘플 근거 문장	0.92	False		
+scm	tb_scm_0024	SCM 샘플 테이블 24	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price		K003:단가 | K009:출하	기술노하우|사업계획	기술노하우: 샘플 근거 문장 | 사업계획: 샘플 근거 문장	0.9	False		
+scm	tb_scm_0025	SCM 샘플 테이블 25	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.73	False		
+scm	tb_scm_0026	SCM 샘플 테이블 26	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price		K003:단가 | K009:출하	영업기밀|전략제품	영업기밀: 샘플 근거 문장 | 전략제품: 샘플 근거 문장	0.62	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0027	SCM 샘플 테이블 27	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.91	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0028	SCM 샘플 테이블 28	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price		K003:단가 | K009:출하	재무성과|영업기밀	재무성과: 샘플 근거 문장 | 영업기밀: 샘플 근거 문장	0.71	False		
+scm	tb_scm_0029	SCM 샘플 테이블 29	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.85	False		
+scm	tb_scm_0030	SCM 샘플 테이블 30	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.84	False		
+scm	tb_scm_0031	SCM 샘플 테이블 31	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	기술노하우|전략제품	기술노하우: 샘플 근거 문장 | 전략제품: 샘플 근거 문장	0.76	False		
+scm	tb_scm_0032	SCM 샘플 테이블 32	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.97	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0033	SCM 샘플 테이블 33	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.81	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0034	SCM 샘플 테이블 34	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price		K003:단가 | K009:출하	전략제품	전략제품: 샘플 근거 문장	0.71	True	샘플값이 비어 있는 컬럼이 있음	
+scm	tb_scm_0035	SCM 샘플 테이블 35	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	전략제품	전략제품: 샘플 근거 문장	0.82	False		
+scm	tb_scm_0036	SCM 샘플 테이블 36	SCM	error	LLM 호출 실패							False		HTTP 504
+scm	tb_scm_0037	SCM 샘플 테이블 37	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.6	False		
+scm	tb_scm_0038	SCM 샘플 테이블 38	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.76	False		
+scm	tb_scm_0039	SCM 샘플 테이블 39	SCM	sensitive	출하 단가와 고객사 컬럼이 함께 있어 민감	ship_qty | unit_price	cust_cd = 'A001' | ship_type = 'EXPORT'	K003:단가 | K009:출하	재무성과	재무성과: 샘플 근거 문장	0.87	False		
+scm	tb_scm_0040	SCM 샘플 테이블 40	SCM	non-sensitive	민감 키워드와 매칭되는 값이 없음						0.77	False		

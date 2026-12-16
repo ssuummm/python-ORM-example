@@ -1,78 +1,46 @@
-# 고위험 데이터 분류기
+# 고위험 데이터 분류기 — 보고 시연용 (poc_show 브랜치)
 
-전사·시스템별 고위험 키워드를 기준으로, Data Lake 테이블 메타데이터(테이블/컬럼명·설명, 표준 용어, 대표 값)에
-민감 데이터가 있는지 LLM으로 판단하고, 민감 테이블에는 고위험 유형(재무성과·영업기밀·사업계획·기술노하우·전략제품)을 붙인다.
-설계 배경은 [`docs/DESIGN.md`](docs/DESIGN.md) 참고.
+실제 분류 로직(키워드 매칭 · LLM 호출 · Data Lake 조회) 없이, **미리 수행해 둔 결과를 그대로 보여 주는 정적 화면**입니다.
+화면 디자인은 main 브랜치의 Gradio UI(STEP 0 → 3)와 같습니다.
 
-## 구조
-```
-app.py                      실행 진입점 (python app.py → 로컬 UI) + 파이프라인 run()
-ui.py                       Gradio UI: 0 분석 설정 · 1 키워드 관리 · 2 프롬프트 편집 · 3 실행 · 결과
-crawling.py                 Data Lake 카탈로그 크롤러 (컬럼정보 + 대표 값, 주소는 .env의 LAKE_BASE_URL)
-src/
-  config.py                 설정 (환경변수 + UI에서 고른 모델·추론 정도)
-  models.py                 입력·LLM 출력·최종 결과 스키마 (pydantic)
-  loader.py                 keywords.txt, keywords_core_tech.txt, 크롤링 결과 txt(한글 열 이름) 읽기
-  core_tech.py              국가핵심기술(HBM) 제품 포함 테이블 탐지 (사내 Data Lake SDK, O 분기 전용)
-  preprocess.py             키워드 사전 매칭, LLM 입력 만들기, 컬럼 분할
-  prompt.py                 프롬프트 조립
-  prompts/system_prompt.md  민감 판정 프롬프트
-  prompts/user_prompt.md    테이블별 사용자 프롬프트 틀
-  prompts/tag_prompt.md     고위험 유형 태그 프롬프트
-  llm_client.py             openai(OpenAI 호환 Gateway) 호출
-  parser.py                 응답 JSON 추출·검증
-  classifier.py             테이블 1건 처리 (재시도 포함)
-  postprocess.py            병합·환각 제거·row 조건 검증·검토 대상 판정
-  tagger.py                 민감 테이블의 고위험 유형 태그 (X: LLM 5개 유형 / O: 국가핵심기술_{L1} 규칙)
-  writer.py                 results.jsonl / result_MMDDHHMM.xlsx 저장
-```
+- 서버·LLM·Data Lake 연결이 없으므로 화면 전환과 실행 결과 표시가 즉시 됩니다.
+- 화면은 HTML 파일 1개(`show/index.html`)이며, 키워드 · 프롬프트 · 수행 결과가 그 안에 고정되어 들어갑니다.
+- 키워드 · 프롬프트 편집과 저장은 **화면에만** 반영됩니다. 새로고침하면 처음 상태로 돌아갑니다.
+- STEP 0의 스키마별 테이블 수는 고정값입니다 (scm 151 · mes 2,481 · cim 171 · erp 46 · mmd 375 · pis 28).
+- STEP 3에서 `▶ 실행`을 누르면 `scm 수행 결과` · `mes 수행 결과` 탭에 결과가 바로 나타납니다.
 
-## 실행
-```bash
-pip install -r requirements.txt
+## 폴더 구성
 
-# LLM 연결 정보는 .env 파일에 적는다 (코드·UI에 넣지 않고, git에도 올리지 않는다)
-copy .env.example .env      # macOS·Linux: cp .env.example .env  → 파일을 열어 실제 값 입력
+| 경로 | 내용 |
+|---|---|
+| `build_show.py` | 로컬 txt/md 파일을 읽어 `show/index.html`을 만드는 스크립트 |
+| `show/template.html` | 화면 틀 (HTML · CSS · JS). 데이터 자리는 `__DEMO_DATA__` |
+| `show/preview_sample.html` | 가짜 샘플 데이터로 만든 미리보기 (디자인 확인용) |
+| `sample/` | 가짜 샘플 입력 파일 (실데이터 아님) |
+| `prompts/` | 프롬프트 편집 탭에 보일 프롬프트 (`system_prompt.md`, `tag_prompt.md`) |
 
-python app.py        # 브라우저에 UI가 열린다
-```
+## 시연 화면 만들기 (로컬)
 
-`.env` 항목 (같은 이름의 PC 환경변수보다 `.env` 값이 우선, UI에서 고른 모델·추론 정도가 가장 우선)
+1. `sensitive_table_poc/data/` 폴더에 아래 파일을 둡니다. (git에는 올라가지 않습니다)
+   - `keywords.txt`, `keywords_core_tech.txt`
+   - `scm_test_result.txt`, `mes_test_result.txt` — 탭 구분, 결과 엑셀 `result` 시트와 같은 열
+2. 프롬프트를 바꿔서 보여 주려면 `prompts/`의 두 파일을 교체합니다. 이전 버전도 보여 주려면 `prompts/backup/`에 넣습니다.
+3. 실행합니다.
+   ```bash
+   cd sensitive_table_poc
+   pip install pandas
+   python build_show.py
+   ```
+4. 만들어진 `show/index.html`을 브라우저로 엽니다 (더블클릭). 서버가 필요하면 `python -m http.server`로 띄워도 됩니다.
 
-| 항목 | 기본값 | 설명 |
-|---|---|---|
-| LLM_BASE_URL, LLM_API_KEY | - | **필수.** 없으면 실행하지 않는다 |
-| LLM_PROVIDER | openai | openai (사내 OpenAI 호환 Gateway) |
-| LLM_MODEL | - | 기본 모델 (UI에서 선택 가능) |
-| LLM_TIMEOUT_SEC | 120 | LLM 응답 대기 시간(초) |
-| LLM_JSON_MODE | true | Gateway가 `response_format` 미지원이면 false |
+샘플로 먼저 확인하려면 `python build_show.py --data sample` 을 실행합니다.
 
-## 입력 (data/ 폴더, git에 올리지 않음)
-- `data/keywords.txt`: sys_cd, keyword, description, equivalent_terms(| 구분), source, source_detail, history (탭 구분)
-- `data/keywords_core_tech.txt` (국가핵심기술 탐지 O일 때만): L1, L2, L3, L4, L5_keyword, equivalent_terms(| 구분),
-  source, source_detail, history (탭 구분)
-- `data/datalake_crawling_result_{스키마}.txt`: 시스템코드, 스키마, 테이블명(물리), 테이블한글명, 원천테이블, 잠금여부, 설명,
-  컬럼, 컬럼설명, 동치컬럼, 표준용어, 표준용어내용, 데이터타입, 샘플값(| 구분), 샘플산출방법 (탭 구분)
+## 수행 결과 파일의 열
 
-## 출력 (output/ 폴더, git에 올리지 않음)
-- `output/results.jsonl`: 테이블별 상세 결과
-- `output/result_MMDDHHMM.xlsx`: 검토용 엑셀 (UI에서 다운로드)
-  - 국가핵심기술 탐지 X: `result` 시트 = 테이블 1건 1행
-  - 국가핵심기술 탐지 O: `result` 시트 = 매칭 키워드 1개 1행(L1~L4 포함) + `국가핵심기술_탐지` 시트(테이블별 탐지 결과)
-    + `에러_로그` 시트(탐지 조회 실패 · 민감 판정 에러)
-  - `sensitive_columns`: 민감 컬럼 + 행 조건의 기준 컬럼 + 행 조건 안에 쓰인 다른 컬럼
+`schema, table_name, table_korean_name, decision, decision_reason, sensitive_columns, row_conditions, matched_keywords,
+high_risk_tag, high_risk_tag_reason, confidence, needs_review, review_reason, error`
 
-## 판단 대상 컬럼
-- 잠금여부 N인데 샘플값이 하나도 없는 컬럼은 데이터가 적재되지 않은 컬럼으로 보고 판단에서 뺀다
-  (키워드 매칭 · LLM 입력 · 후처리 검증 모두 제외, 뺀 컬럼은 results.jsonl의 `meta.dropped_columns`)
-- 남는 컬럼이 없으면 LLM을 부르지 않고 비민감으로 처리한다
-- 잠금여부 Y(권한 없음) 테이블은 모든 컬럼을 그대로 판단한다
-
-## 국가핵심기술 탐지 (STEP 0에서 O 선택)
-1. HBM 제품 ID 목록을 한 번 조회 (`src/core_tech.py`의 `HBM_PROD_QUERY`)
-2. 크롤링 결과에서 컬럼명에 `prod_id`가 들어간 컬럼을 찾고, 그 값에 HBM 제품 ID가 있는지 테이블마다 조회 (LIMIT 1)
-3. 포함된 테이블만 민감 판정 (키워드 = keywords.txt 중 sys_cd가 `*`이거나 테이블 시스템코드와 같은 것 + keywords_core_tech.txt, 프롬프트는 동일)
-4. 고위험 태그는 LLM 없이 매칭된 국가핵심기술 키워드의 L1 → `국가핵심기술_{L1}`
-   (국가핵심기술 키워드 없이 일반 키워드로만 민감이면 X와 같이 LLM 5개 유형 태깅)
-- 잠금 테이블은 조회하지 않고, 조회에 실패한 테이블은 판정하지 않고 `에러_로그` 시트에 남긴다
-- 사내 Data Lake SDK(`lakes`)가 설치된 PC에서만 실행할 수 있다
+- 국가핵심기술 분기 결과(매칭 키워드 1개 = 1행, `matched_keyword` · `L1`~`L4` 열)도 그대로 넣으면 테이블별로 합쳐서 보여 줍니다.
+- `locked`(잠금여부) · `source_table`(원천테이블) 열이 있으면 잠금 아이콘과 상세 패널의 원천에 표시됩니다. 없으면 빈 값입니다.
+- 없는 열은 빈 값으로 보이며, `build_show.py` 실행 시 어떤 열이 없는지 알려 줍니다.
+- 결과 탭을 바꾸려면 `build_show.py` 위쪽의 `RESULT_FILES`를 고칩니다.

@@ -1,0 +1,7 @@
+﻿L1	L2	L3	L4	L5_keyword	equivalent_terms	source	source_detail	history
+반도체	메모리	DRAM	HBM	HBM3E	HBM 3E	고시	별표	
+반도체	메모리	DRAM	HBM	HBM4	HBM 4	고시	별표	
+반도체	공정	패키징	TSV	TSV 깊이	TSV	고시	별표	
+반도체	공정	패키징	적층	적층 수	Stack	고시	별표	
+반도체	설계	회로	IP	인터페이스 IP	PHY	고시	별표	
+디스플레이	OLED	소재	증착	증착 조건		고시	별표	
