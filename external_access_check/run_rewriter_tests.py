@@ -51,6 +51,9 @@ DEFAULT_URL = "http://127.0.0.1:5000/api/v1/sql-rewriter/rewrite"
 DEFAULT_TESTSET = "test_set.txt"
 DEFAULT_EXPECTED = "test_set_result.txt"
 
+# API 키는 코드에 적지 않고 환경변수로 받는다 (X-API-Key 헤더로 전송)
+API_KEY = os.environ.get("REWRITER_API_KEY", "").strip()
+
 # 요청 JSON 에서 SQL 이 들어 있는 키 (화면 표시용)
 REQUEST_SQL_KEY = "sql_query"
 
@@ -286,7 +289,7 @@ def call_api(url: str, payload: dict, timeout: float) -> Tuple[int, Any]:
     request = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={"Content-Type": "application/json", "X-API-Key": API_KEY},
         method="POST",
     )
     try:
